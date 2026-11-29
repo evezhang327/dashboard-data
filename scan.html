@@ -169,6 +169,7 @@ async function fetchAll(q){
 }
 async function loadDaily(){
   S.rows=await fetchAll(()=>sb.from('scan_daily').select('*').gte('pack_date',S.f.from).lte('pack_date',S.f.to));
+  try{ const {data}=await sb.from('outbound_scan').select('warehouse,date,carrier,trucks,packages,trucks_nc,trucks_c').gte('date',S.f.from).lte('date',addDays(S.f.to,1)); S.osc=data||[]; }catch(e){ S.osc=[]; }
   try{ const {data}=await sb.from('carrier_off').select('date,warehouse,carrier,note').gte('date',addDays(S.f.from,-1)).lte('date',addDays(S.f.to,1)); S.off=data||[]; }catch(e){ S.off=[]; }
   const {data:runs}=await sb.from('scan_run').select('*').order('run_at',{ascending:false}).limit(1);
   const r=(runs||[])[0];
@@ -203,6 +204,15 @@ function holidayLine(){
     return `<div style="background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:8px 10px;margin:0 0 8px;font-size:13px">🦃 <b>${md(d)} ${esc(HOL[d]||'')}</b>${cs?'：'+cs+' 不提货':'：服务商可能不提货 / 不扫描'} —— ${md(addDays(d,-1))}–${md(d)} 打包的包裹会顺延到下一个工作日才上网，这几天 24hr 上网率偏低属正常</div>`; }).join('');
 }
 // ISC 可能没同步完：按服务商 × 打包日，看交接满 24h 的包裹里有揽收记录的比例；偏低就提示（可能 ISC 延迟，也可能服务商没扫）
+// ATL2 FedEx 出库扫描表核对：ISC 揽收 / 系统交接有延迟时，看现场实际扫上柜的件数（表格按装柜日，系统按打包日，可能差一天）
+function oscLine(){
+  if(!(S.f.wh==='ALL'||S.f.wh==='ATL-SM-2-US') || !(S.f.car==='ALL'||/fedex/i.test(S.f.car))) return '';
+  const os=(S.osc||[]).filter(r=>r.warehouse==='ATL-SM-2-US').sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5);
+  if(!os.length) return '';
+  const items=os.map(o=>{ const a=agg(S.rows.filter(r=>r.wh==='ATL-SM-2-US'&&/fedex/i.test(r.carrier)&&r.pack_date===o.date)); const ho=a.n-a.noho_b-a.noho_a, on=a.a24+a.a48+a.a96+a.aover;
+    return `<b>${md(o.date)}</b> 扫上柜 ${fmt(o.packages)} 件（${o.trucks} 柜）${a.n?` · 系统打包 ${fmt(a.n)} · 已交接 ${fmt(ho)} · ISC 揽收 ${fmt(on)}`:''}`; });
+  return `<div style="background:#ecfdf3;color:#166534;border-radius:10px;padding:8px 10px;margin:0 0 8px;font-size:13px" title="来源：ATL2 FedEx 出库扫描表（Google 表格每柜扫描单号）。表格按装柜日期，系统按打包日期，可能差一天">📦 <b>ATL2 FedEx 出库扫描表核对</b>：${items.join('；')}<br><span class="hint">扫上柜件数接近打包件数、但系统已交接 / ISC 揽收偏低 → 货已出库，是系统或 ISC 延迟</span></div>`;
+}
 function iscLine(){
   const t=ptToday(), g={};
   filtered().forEach(r=>{ if(r.pack_date>addDays(t,-1)||r.pack_date<addDays(t,-6)) return; const k=r.carrier+'|'+r.pack_date; (g[k]=g[k]||[]).push(r); });
@@ -352,7 +362,7 @@ function renderFocus(){
   const top=[], seen=new Set(); for(const x of cand){ const k=x.w+'|'+x.c+'|'+x.t; if(seen.has(k)) continue; seen.add(k); top.push(x); if(top.length>=3) break; }
   const rng=S.f.from===S.f.to?md(S.f.from):`${md(S.f.from)}–${md(S.f.to)}`;
   S._focus=top;
-  $('focus').innerHTML=`<div class="card focus"><h2>🔎 重点问题 <span class="hint" style="font-weight:400">打包日 ${rng}${S.f.wh!=='ALL'?' · '+esc(whn(S.f.wh)):''}${S.f.car!=='ALL'?' · '+esc(S.f.car):''} · 点一行看异常包裹</span></h2>`+holidayLine()+iscLine()+
+  $('focus').innerHTML=`<div class="card focus"><h2>🔎 重点问题 <span class="hint" style="font-weight:400">打包日 ${rng}${S.f.wh!=='ALL'?' · '+esc(whn(S.f.wh)):''}${S.f.car!=='ALL'?' · '+esc(S.f.car):''} · 点一行看异常包裹</span></h2>`+holidayLine()+oscLine()+iscLine()+
     (top.length?top.map((x,i)=>`<div class="fi" data-fi="${i}"><b class="n">${i+1}</b><span><b>${esc(whn(x.w))}</b> · ${esc(x.c)}　${x.html}</span><span class="why">${x.why} →</span></div>`).join('')
       :'<div class="hint" style="padding:6px 10px">这个范围内没有明显问题 👍</div>')+`</div>`;
 }
