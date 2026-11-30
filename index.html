@@ -1502,7 +1502,10 @@ async function pollRefresh(id){
     setRf(mins>3 ? '⏳ 已等待 '+Math.round(mins)+' 分钟，Mac 还没开始更新：请确认 Mac 开机联网、Chrome 里 iWMS 已登录' : '⏳ 已发送更新请求，等 Mac 开始从 iWMS 抓最新货量（1 分钟内开始）…');
     rfTimer=setTimeout(()=>pollRefresh(id),15000);
   } else if(x.status==='running'){
-    setRf('🔄 正在从 iWMS 更新全美最新货量（'+tPT(x.started_at)+' 开始，全部仓约 10–20 分钟），跑完自动刷新');
+    // 边跑边刷新：Mac 每跑完一个仓就把进度写进 message，这里看到进度变了就重新拉一次数据（已跑完的仓先更新）
+    const prog=(x.message||'').startsWith('进度')?x.message:'';
+    if(prog && prog!==window.__rfProg){ window.__rfProg=prog; try{ await loadLive(); renderAll(); }catch(e){} }
+    setRf('🔄 正在从 iWMS 更新全美最新货量（'+tPT(x.started_at)+' 开始，全部仓约 10–20 分钟）'+(prog?' · 已更新 '+prog.replace(/^进度 /,''):'，每跑完一个仓就先刷新这个仓'));
     rfTimer=setTimeout(()=>pollRefresh(id),15000);
   } else {
     try{ await loadLive(); }catch(e){}
