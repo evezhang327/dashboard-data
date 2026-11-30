@@ -155,7 +155,7 @@ const CAR_ORDER=['FedEx','UPS','USPS','GOFO','SpeedX','UniUni','DHL eCom','OSM',
 const WH_NAME={'ONT-SM-2-US':'LAX2 · ONT-SM-2','LAX-LG-1-US':'LAX1 · LAX-LG-1','ONT-LG-4-US':'LAX4 · ONT-LG-4','ONT-LG-5-US':'LAX5 · ONT-LG-5','LAS-CS-1-US':'LAS1 · LAS-CS-1','EWR-LG-1-US':'NJ1 · EWR-LG-1','EWR-SM-2-US':'NJ2 · EWR-SM-2','EWR-SM-3-US':'NJ3 · EWR-SM-3','EWR-LG-5-US':'NJ5 · EWR-LG-5','ATL-SM-1-US':'ATL1 · ATL-SM-1','ATL-SM-2-US':'ATL2 · ATL-SM-2','HOU-SM-1-US':'HOU1 · HOU-SM-1'};
 const whn=w=>WH_NAME[w]||w;
 const S={rows:[],f:{from:'',to:'',wh:'ALL',car:'ALL'},dim:'carrier',mx:'a24',det:{type:'all',wh:null,car:null,date:null,q:'',rows:[],off:0,total:0}};
-const COLS='n noho_b noho_a fake a24 a48 a96 aover anone await_ den24 den48 den96 d_on d_l1 d_l2 d_l3 d_over d_tr tail_den tail_ok t3 t5 t7 t8 g_mis da_on da_l1 da_l2 da_l3 da_over d_early'.split(' ');
+const COLS='n noho_b noho_a fake a24 a48 a96 aover anone anoisc await_ den24 den48 den96 d_on d_l1 d_l2 d_l3 d_over d_tr tail_den tail_ok t3 t5 t7 t8 g_mis da_on da_l1 da_l2 da_l3 da_over d_early'.split(' ');
 
 function ptToday(){ return new Date().toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'}); }
 function addDays(d,n){ const t=new Date(d+'T12:00:00Z'); t.setUTCDate(t.getUTCDate()+n); return t.toISOString().slice(0,10); }
@@ -213,6 +213,11 @@ function oscLine(){
     return `<b>${md(o.date)}</b> 扫上柜 ${fmt(o.packages)} 件（${o.trucks} 柜）${a.n?` · 系统打包 ${fmt(a.n)} · 已交接 ${fmt(ho)} · ISC 揽收 ${fmt(on)}`:''}`; });
   return `<div style="background:#ecfdf3;color:#166534;border-radius:10px;padding:8px 10px;margin:0 0 8px;font-size:13px" title="来源：ATL2 FedEx 出库扫描表（Google 表格每柜扫描单号）。表格按装柜日期，系统按打包日期，可能差一天">📦 <b>ATL2 FedEx 出库扫描表核对</b>：${items.join('；')}<br><span class="hint">扫上柜件数接近打包件数、但系统已交接 / ISC 揽收偏低 → 货已出库，是系统或 ISC 延迟</span></div>`;
 }
+// ISC 里查不到记录的包裹：单独标注，不算未上网、不计入上网率
+function noiscLine(){
+  const a=agg(filtered()); if(!a.anoisc) return '';
+  return `<div style="background:#f1f5f9;color:#334155;border-radius:10px;padding:8px 10px;margin:0 0 8px;font-size:13px">⚪ <b>ISC 无数据 ${fmt(a.anoisc)} 个包裹</b>：交接已超 24h，但 ISC 里查不到这些包裹的记录（不是「ISC 有记录但没揽收」），无法判断是否上网 —— 不算未上网，也不计入 Ascan 上网率；ISC 补上数据后自动归回。在下方异常明细点「ISC 无数据」可以看单号。</div>`;
+}
 function iscLine(){
   const t=ptToday(), g={};
   filtered().forEach(r=>{ if(r.pack_date>addDays(t,-1)||r.pack_date<addDays(t,-6)) return; const k=r.carrier+'|'+r.pack_date; (g[k]=g[k]||[]).push(r); });
@@ -238,7 +243,7 @@ function renderKpis(){
     k('Ascan 24hr',pf(r.a24),`${fmt(a.a24)} / ${fmt(a.den24)}${a.await_?` · 待定 ${fmt(a.await_)}`:''}`,true),
     k('Ascan 48hr',(P.tot&&P.p48/P.tot>0.5)?'—':pf(r.a48),`24–48h 上网 ${fmt(a.a48)}${P.p48?` · 待定 ${fmt(P.p48)}`:''}`,true),
     k('Ascan 96hr',(P.tot&&P.p96/P.tot>0.5)?'—':pf(r.a96),`48–96h 上网 ${fmt(a.a96)} · 超 96h ${fmt(a.aover)}${P.p96?` · 待定 ${fmt(P.p96)}`:''}`,true),
-    k('交接后未上网',fmt(a.anone),`超 48h ${fmt(Math.max(0,a.den48-a.a24-a.a48-a.a96-a.aover))} · 超 96h ${fmt(Math.max(0,a.den96-a.a24-a.a48-a.a96-a.aover))} · 24h 内 ${fmt(a.await_)}`,!!a.anone),
+    k('交接后未上网',fmt(a.anone),`${a.anoisc?`另有 ISC 无数据 ${fmt(a.anoisc)}（无法判断，不计入）· `:''}超 48h ${fmt(Math.max(0,a.den48-a.a24-a.a48-a.a96-a.aover))} · 超 96h ${fmt(Math.max(0,a.den96-a.a24-a.a48-a.a96-a.aover))} · 24h 内 ${fmt(a.await_)}`,!!a.anone),
     k('截单前未交接',fmt(a.noho_b),`截单后待交接 ${fmt(a.noho_a)}`,!!a.noho_b),
     `<div class="card kpi red dkpi"><small>Dscan 准时率</small><div class="dpair"><div><b>${pf(r.don)}</b><em>全部订单</em></div><div><b>${pf(r.dan)}</b><em>已上网订单</em></div></div><i title="只统计目标妥投日已过的包裹（同 ISC）：分子=目标日当天或之前妥投，分母=全部到期包裹（到期未妥投算积压）。全部订单含从未上网的包裹；已上网订单=有揽收记录（含揽收延迟）">已到期 ${fmt(r.dden)} 个（未到期 ${fmt(a.d_tr+a.d_early)} 个暂不计） · 全部 ${fmt(a.d_on)}/${fmt(r.dden)} · 已上网 ${fmt(a.da_on)}/${fmt(r.daden)} · 晚 1CD ${fmt(a.d_l1)} · 2CD ${fmt(a.d_l2)} · 3+CD ${fmt(a.d_l3)} · 过期 ${fmt(a.d_over)}</i></div>`,
     k('妥投完成率',pf(r.tail),r.tail_den?`尾单到期 ${fmt(a.tail_den)}`:`暂无到期（在途 ${fmt(a.d_tr)}）`)].join('');
@@ -249,7 +254,7 @@ function sumRow(label,a,attrs,total){
   const n=(v,c,t)=>`<td class="num ${v?c:''}${t&&v?' cl':''}"${t?` data-t="${t}"`:''}>${v?fmt(v):'<span class="hint">0</span>'}</td>`;
   return `<tr class="${total?'total':'click'}" ${attrs||''}><td>${label}</td><td class="num">${fmt(a.n)}</td>
   <td class="num bl ${cls(r.a24,'a24')}" title="已满 24h 或已上网的 ${fmt(a.den24)} 个包裹里，24h 内上网 ${fmt(a.a24)} 个；交接未满 24h 的 ${fmt(a.await_)} 个还没算进来">${pf(r.a24)}${a.await_?`<small class="hint" style="display:block;font-weight:400">待定 ${fmt(a.await_)}</small>`:''}</td>${(()=>{ const P=pend(a); return pcell(r.a48,P.p48,P.tot)+pcell(r.a96,P.p96,P.tot); })()}
-  ${n(a.anone,'r-warn','none')}${n(Math.max(0,a.den48-a.a24-a.a48-a.a96-a.aover),'r-bad','none48')}${n(Math.max(0,a.den96-a.a24-a.a48-a.a96-a.aover),'r-bad','none96')}${n(a.noho_b,'r-bad','noho_b')}<td data-t="fake" class="num cl ${cls(r.fake,'fake')}" title="${fmt(a.fake)} 个">${pf(r.fake)}</td>
+  <td class="num ${a.anone?'r-warn cl':''}" data-t="none">${a.anone?fmt(a.anone):'<span class="hint">0</span>'}${a.anoisc?`<small class="hint" style="display:block;font-weight:400;cursor:pointer;text-decoration:underline dotted" data-t="noisc" title="ISC 里查不到这些包裹的记录，无法判断是否上网：不算未上网，也不计入上网率分母（ISC 补上数据后自动归回）">ISC 无数据 ${fmt(a.anoisc)}</small>`:''}</td>${n(Math.max(0,a.den48-a.a24-a.a48-a.a96-a.aover),'r-bad','none48')}${n(Math.max(0,a.den96-a.a24-a.a48-a.a96-a.aover),'r-bad','none96')}${n(a.noho_b,'r-bad','noho_b')}<td data-t="fake" class="num cl ${cls(r.fake,'fake')}" title="${fmt(a.fake)} 个">${pf(r.fake)}</td>
   <td class="num bl ${cls(r.don)}" title="${fmt(a.d_on)} / ${fmt(r.dden)}（只算目标妥投日已过的；未到期 ${fmt(a.d_tr+a.d_early)} 个暂不计）">${pf(r.don)}</td><td class="num ${cls(r.dan)}" title="${fmt(a.da_on)} / ${fmt(r.daden)}">${pf(r.dan)}</td>${n(a.d_l1,'r-warn','l1')}${n(a.d_l2,'r-warn','l2')}${n(a.d_l3,'r-bad','l3')}${n(a.d_over,'r-bad','dover')}
   <td class="num ${cls(r.tail,'tail')}">${pf(r.tail)}</td><td class="bl">${bar}</td></tr>`;
 }
@@ -281,23 +286,23 @@ function renderMatrix(){
 
 // ---------- 异常明细
 const XTYPES=[['none','未上网 >24h'],['none48','未上网 >48h'],['l1','妥投晚 1CD'],['l2','妥投晚 2CD'],['l3','妥投晚 3+CD'],['dover','过期未妥投']];
-const TYPES=[['all','全部异常'],['noho_b','截单前未交接'],['wknd','周末单未交接'],['a48','24–48h 上网'],['a96','48–96h 上网'],['over','超 96h 上网'],['none96','未上网 >96h'],['nonet','交接后未上网（含 24h 内）'],['dlvna','无揽收记录直接妥投'],['dlate','妥投晚到 / 过期'],['tail','尾单未妥投'],['fake','虚假交接'],['gmis','GOFO 不一致']];
+const TYPES=[['all','全部异常'],['noho_b','截单前未交接'],['wknd','周末单未交接'],['a48','24–48h 上网'],['a96','48–96h 上网'],['over','超 96h 上网'],['none96','未上网 >96h'],['nonet','交接后未上网（含 24h 内）'],['noisc','ISC 无数据（无法判断）'],['dlvna','无揽收记录直接妥投'],['dlate','妥投晚到 / 过期'],['tail','尾单未妥投'],['fake','虚假交接'],['gmis','GOFO 不一致']];
 function detQuery(count){
   const d=S.det;
   let q=sb.from('scan_pkg').select(count?'pkg':'*',count?{count:'exact',head:true}:undefined).gte('pack_date',S.f.from).lte('pack_date',S.f.to);
-  if(d.type!=='nonet'&&d.type!=='wknd') q=q.eq('abnormal',true);
+  if(d.type!=='nonet'&&d.type!=='wknd'&&d.type!=='noisc') q=q.eq('abnormal',true);
   const wh=d.wh||(S.f.wh!=='ALL'?S.f.wh:null), car=d.car||(S.f.car!=='ALL'?S.f.car:null);
   if(wh) q=q.eq('wh',wh); if(car) q=q.eq('carrier',car); if(d.date) q=q.eq('pack_date',d.date);
   const t=d.type;
   if(t==='noho_b') q=q.eq('a_bucket','noho_b'); else if(t==='fake') q=q.eq('fake_ho',true);
-  else if(t==='a48') q=q.eq('a_bucket','48'); else if(t==='a96') q=q.eq('a_bucket','96'); else if(t==='over') q=q.eq('a_bucket','over'); else if(t==='none') q=q.eq('a_bucket','none'); else if(t==='nonet') q=q.in('a_bucket',['wait','none']); else if(t==='dlvna') q=q.eq('a_bucket','dlv_noasc'); else if(t==='wknd') q=q.eq('weekend',true).in('a_bucket',['noho_a','noho_b']);
+  else if(t==='a48') q=q.eq('a_bucket','48'); else if(t==='a96') q=q.eq('a_bucket','96'); else if(t==='over') q=q.eq('a_bucket','over'); else if(t==='none') q=q.eq('a_bucket','none'); else if(t==='noisc') q=q.eq('a_bucket','noisc'); else if(t==='nonet') q=q.in('a_bucket',['wait','none']); else if(t==='dlvna') q=q.eq('a_bucket','dlv_noasc'); else if(t==='wknd') q=q.eq('weekend',true).in('a_bucket',['noho_a','noho_b']);
   else if(t==='late') q=q.eq('d_bucket','late'); else if(t==='dover') q=q.eq('d_bucket','over'); else if(t==='l1') q=q.eq('d_bucket','late').eq('late_cd',1); else if(t==='l2') q=q.eq('d_bucket','late').eq('late_cd',2); else if(t==='l3') q=q.eq('d_bucket','late').gte('late_cd',3); else if(t==='none48') q=q.eq('a_bucket','none').gt('a_since',48); else if(t==='none96') q=q.eq('a_bucket','none').gt('a_since',96); else if(t==='dlate') q=q.in('d_bucket',['late','over']);
   else if(t==='tail') q=q.eq('tail_done',true).in('d_bucket',['tr','over','noplan']); else if(t==='gmis') q=q.eq('g_mismatch',true);
   if(d.q){ const s=d.q.replace(/[,()]/g,''); q=q.or(`pkg.ilike.%${s}%,so.ilike.%${s}%,jdw.ilike.%${s}%`); }
   return q;
 }
 function excTags(r){
-  const t=[]; const A={'noho_b':['截单前未交接','bad'],'48':['24–48h 上网','warn'],'96':['48–96h 上网','warn'],'over':['超 96h 上网','bad'],'none':['交接后 >24h 未上网','bad'],'wait':['交接后未上网（24h 内）','warn'],'dlv_noasc':['无揽收记录直接妥投','bad']}[r.a_bucket];
+  const t=[]; const A={'noho_b':['截单前未交接','bad'],'48':['24–48h 上网','warn'],'96':['48–96h 上网','warn'],'over':['超 96h 上网','bad'],'none':['交接后 >24h 未上网','bad'],'wait':['交接后未上网（24h 内）','warn'],'noisc':['ISC 无数据（无法判断是否上网）','info'],'dlv_noasc':['无揽收记录直接妥投','bad']}[r.a_bucket];
   if(r.weekend) t.push(['周末单','info']);
   if(!A&&r.a_bucket==='noho_a'&&r.weekend) t.push(['周末未交接（周一起算）','warn']);
   if(A) t.push(A); if(r.fake_ho) t.push(['虚假交接','info']);
@@ -362,7 +367,7 @@ function renderFocus(){
   const top=[], seen=new Set(); for(const x of cand){ const k=x.w+'|'+x.c+'|'+x.t; if(seen.has(k)) continue; seen.add(k); top.push(x); if(top.length>=3) break; }
   const rng=S.f.from===S.f.to?md(S.f.from):`${md(S.f.from)}–${md(S.f.to)}`;
   S._focus=top;
-  $('focus').innerHTML=`<div class="card focus"><h2>🔎 重点问题 <span class="hint" style="font-weight:400">打包日 ${rng}${S.f.wh!=='ALL'?' · '+esc(whn(S.f.wh)):''}${S.f.car!=='ALL'?' · '+esc(S.f.car):''} · 点一行看异常包裹</span></h2>`+holidayLine()+oscLine()+iscLine()+
+  $('focus').innerHTML=`<div class="card focus"><h2>🔎 重点问题 <span class="hint" style="font-weight:400">打包日 ${rng}${S.f.wh!=='ALL'?' · '+esc(whn(S.f.wh)):''}${S.f.car!=='ALL'?' · '+esc(S.f.car):''} · 点一行看异常包裹</span></h2>`+holidayLine()+oscLine()+noiscLine()+iscLine()+
     (top.length?top.map((x,i)=>`<div class="fi" data-fi="${i}"><b class="n">${i+1}</b><span><b>${esc(whn(x.w))}</b> · ${esc(x.c)}　${x.html}</span><span class="why">${x.why} →</span></div>`).join('')
       :'<div class="hint" style="padding:6px 10px">这个范围内没有明显问题 👍</div>')+`</div>`;
 }
@@ -377,7 +382,7 @@ $('fWh').onchange=e=>{S.f.wh=e.target.value; renderAll(); loadDetail(true);};
 $('fCar').onchange=e=>{S.f.car=e.target.value; renderAll(); loadDetail(true);};
 $('dimSeg').onclick=e=>{const b=e.target.closest('button'); if(!b) return; S.dim=b.dataset.d; document.querySelectorAll('#dimSeg button').forEach(x=>x.classList.toggle('on',x===b)); renderSummary();};
 $('mxSeg').onclick=e=>{e.preventDefault(); const b=e.target.closest('button'); if(!b) return; S.mx=b.dataset.m; document.querySelectorAll('#mxSeg button').forEach(x=>x.classList.toggle('on',x===b)); renderMatrix();};
-$('sumTbl').onclick=e=>{const tr=e.target.closest('tr[data-k]'); if(!tr) return; const k=tr.dataset.k, td=e.target.closest('td[data-t]'); S.det.type=td?td.dataset.t:'all'; const all=k==='__ALL'; S.det.wh=!all&&S.dim==='wh'?k:null; S.det.car=!all&&S.dim==='carrier'?k:null; S.det.date=!all&&S.dim==='date'?k:null; loadDetail(true); $('detailPanel').scrollIntoView({behavior:'smooth'});};
+$('sumTbl').onclick=e=>{const tr=e.target.closest('tr[data-k]'); if(!tr) return; const k=tr.dataset.k, td=e.target.closest('[data-t]'); S.det.type=td?td.dataset.t:'all'; const all=k==='__ALL'; S.det.wh=!all&&S.dim==='wh'?k:null; S.det.car=!all&&S.dim==='carrier'?k:null; S.det.date=!all&&S.dim==='date'?k:null; loadDetail(true); $('detailPanel').scrollIntoView({behavior:'smooth'});};
 $('mxTbl').onclick=e=>{const td=e.target.closest('td[data-w]'); if(!td) return; S.det.type='all'; S.det.wh=td.dataset.w||null; S.det.car=td.dataset.c||null; S.det.date=null; loadDetail(true); $('detailPanel').scrollIntoView({behavior:'smooth'});};
 $('focus').onclick=e=>{const it=e.target.closest('[data-fi]'); if(!it) return; const x=(S._focus||[])[+it.dataset.fi]; if(!x) return; S.det.type=x.t; S.det.wh=x.w; S.det.car=x.c; S.det.date=null; loadDetail(true); $('detailPanel').scrollIntoView({behavior:'smooth'});};
 $('typeChips').onclick=e=>{const b=e.target.closest('button'); if(!b) return; S.det.type=b.dataset.t; loadDetail(true);};
