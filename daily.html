@@ -645,9 +645,12 @@ async function loadLive(){
     const isPW=d=>{ const w=new Date(d+'T12:00:00Z').getUTCDay(); return (w===0||w===6) && d>='2026-11-20' && d<='2026-12-04'; };
     const o=await sb.from('daily_orders').select('*').gte('date',from).limit(20000);
     if(!o.error && o.data.length){
-      const has=new Set(o.data.filter(x=>isPW(x.date)).map(x=>x.warehouse+'|'+x.date));
-      S.actual = S.actual.filter(x=>!(isPW(x.date) && has.has(x.warehouse+'|'+x.date)))
-        .concat(o.data.filter(x=>isPW(x.date)).map(x=>({warehouse:x.warehouse, date:x.date, cat:x.cat, carrier:x.carrier, due:x.orders, pre_done:x.pre_done, done:x.done, late:Math.max(0,x.orders-x.done), packed:x.packed, final:x.final})));
+      // 没有截单的日子（大促周末 + 节假日等按截单日应做全是 0 的日子）：实际需做 = 前一天 15:00~当天 15:00 下单量，按时完成 = 当天实际打包
+      const dueSum={}; S.actual.forEach(x=>{ const k=x.warehouse+'|'+x.date; dueSum[k]=(dueSum[k]||0)+(x.due||0); });
+      const noCut=x=>isPW(x.date) || dueSum[x.warehouse+'|'+x.date]===0;
+      const has=new Set(o.data.filter(noCut).map(x=>x.warehouse+'|'+x.date));
+      S.actual = S.actual.filter(x=>!has.has(x.warehouse+'|'+x.date))
+        .concat(o.data.filter(x=>has.has(x.warehouse+'|'+x.date)).map(x=>({warehouse:x.warehouse, date:x.date, cat:x.cat, carrier:x.carrier, due:x.orders, pre_done:x.pre_done||0, done:(x.packed||0)+(x.pre_done||0), late:Math.max(0,(x.orders||0)-(x.packed||0)), packed:x.packed, final:x.final, ops:true})));
     }
   }catch(e){ console.warn('daily_orders', e); }
   try{
@@ -711,7 +714,7 @@ async function renderView(){
       <div><small>Gaylord</small><b>${fmt(run.gaylord)}</b></div>
       <div><small>托盘</small><b>${fmt(run.pallets)}</b></div>
       <div><small>预派车提货</small><b>${fmt(run.trucks)}</b></div>
-      <div><small>实际需做${actFinal?'':'（截至傍晚）'}</small><b>${act.length?fmt(tNeed):'—'}</b></div>
+      <div><small>实际需做${act.some(a=>a.ops)?'（无截单 · 按下单量）':actFinal?'':'（截至傍晚）'}</small><b>${act.length?fmt(tNeed):'—'}</b></div>
       <div><small>早上预测误差</small><b>${act.length&&mrun?((mrun.total_est-tNeed)/tNeed*100).toFixed(1)+'%':'—'}</b></div>
     </div>
   </section>
@@ -734,7 +737,7 @@ function carrierTable(cat,icon,L,mMap,aMap,need,jd){
     return `<tr><td><b>${esc(l.carrier)}</b></td><td class="num"><b>${fmt(l.est)}</b></td><td class="num">${fmt(l.arrived)}</td>${jd?`<td class="num">${l.ratio!=null?Math.round(l.ratio*100)+'%':'—'}</td><td class="num">${fmt(l.ft3)}</td>`:''}<td class="num">G${fmt(l.gaylord)}${l.pallets?` / 托${fmt(l.pallets)}`:''}</td>${jd?`<td class="num">${l.trucks?`${esc(l.truck_label)}×${l.trucks}${l.trucks_nc!=null?`<div class="hint">NC ${l.trucks_nc} / C ${l.trucks_c}</div>`:''}`:'—'}</td>`:''}
       <td class="num bl">${a?fmt(n):'—'}</td><td class="num">${a?fmt(a.done-a.pre_done):'—'}</td><td class="num">${a?(a.late?`<span style="color:var(--bad)">${fmt(a.late)}</span>`:'0'):'—'}</td><td class="num">${a?rateTag(a.done,a.due):'—'}</td><td class="num">${a?errTag(m?m.est:l.est,n):'—'}</td></tr>`; }).join('');
   return `<section class="card panel"><div class="ph"><h2>${icon} ${cat}：预估 ${fmt(T.e)} 单（已到 ${fmt(T.a)}）</h2><span class="hint">${jd?'预派车 = max(保底车数, 托位 ÷ 每车托位)':'客户自约车辆由承运商安排，不给派车建议'}</span></div>
-   <div class="tbl-wrap"><table><thead><tr><th colspan="${jd?7:4}">早上 / 本次预测</th><th class="grp" colspan="5">实际做货（iWMS）</th></tr>
+   <div class="tbl-wrap"><table><thead><tr><th colspan="${jd?7:4}">早上 / 本次预测</th><th class="grp" colspan="5">${Object.values(aMap).some(a=>a.ops)?'实际做货（iWMS）· <span style="font-weight:400">今日无截单：实际需做 = 前一天 15:00 ~ 当天 15:00 下单量，按时完成 = 当天实际打包</span>':'实际做货（iWMS）'}</th></tr>
    <tr><th>服务商</th><th class="num">预估单量</th><th class="num">已到</th>${jd?'<th class="num">到单比例</th><th class="num">方数 ft³</th>':''}<th class="num">Gaylord / 托盘</th>${jd?'<th class="num">预派车</th>':''}<th class="num bl">实际需做</th><th class="num">按时完成</th><th class="num">未按时</th><th class="num">完成率</th><th class="num">早上预测误差</th></tr></thead>
    <tbody>${tr}<tr class="total"><td>合计</td><td class="num">${fmt(T.e)}</td><td class="num">${fmt(T.a)}</td>${jd?`<td></td><td class="num">${fmt(T.ft3)}</td>`:''}<td class="num">G${fmt(T.g)}${T.p?` / 托${fmt(T.p)}`:''}</td>${jd?`<td class="num">${fmt(T.v)}</td>`:''}<td class="num bl">${T.has?fmt(T.need):'—'}</td><td class="num">${T.has?fmt(T.done):'—'}</td><td class="num">${T.has?fmt(T.late):'—'}</td><td class="num">${T.has?rateTag(T.cd||0,T.cdue||0):'—'}</td><td class="num">${T.has?errTag(T.me,T.need):'—'}</td></tr></tbody></table></div></section>`;
 }
