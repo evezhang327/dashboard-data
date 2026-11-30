@@ -694,7 +694,7 @@ async function renderView(){
   if(!run){ $('view').innerHTML=`<div class="card panel"><div class="empty">${md(d)} 暂无运行记录${errs.length?`；最近一次失败：${esc(errs[0].error)}`:''}</div></div>`; return; }
   await linesFor([run.id, mrun&&mrun.id].filter(Boolean));
   const L=S.lines[run.id]||[], ML=(mrun&&S.lines[mrun.id])||L;
-  const act=actualOf(w.code,d); const aMap={}; act.forEach(a=>aMap[a.cat+'|'+a.carrier]=a);
+  const act0=actualOf(w.code,d), liveD=d>=todayPT()&&run.run_type!=='evening'&&!act0.some(a=>a.final), act=liveD?[]:act0; const aMap={}; act.forEach(a=>aMap[a.cat+'|'+a.carrier]=a);
   const mMap={}; ML.forEach(l=>mMap[l.cat+'|'+l.carrier]=l);
   const isEvening=run.run_type==='evening';
   const need=a=>a? a.due-a.pre_done : null;
@@ -717,7 +717,7 @@ async function renderView(){
       <div><small>Gaylord</small><b>${fmt(run.gaylord)}</b></div>
       <div><small>托盘</small><b>${fmt(run.pallets)}</b></div>
       <div><small>预派车提货</small><b>${fmt(run.trucks)}</b></div>
-      <div><small>实际需做${act.some(a=>a.ops)?'（无截单 · 按下单量）':actFinal?'':'（截至傍晚）'}</small><b>${act.length?fmt(tNeed):'—'}</b></div>
+      <div><small>实际需做${liveD?'（傍晚复核后显示）':act.some(a=>a.ops)?'（无截单 · 按下单量）':actFinal?'':'（截至傍晚）'}</small><b>${act.length?fmt(tNeed):'—'}</b></div>
       <div><small>早上预测误差</small><b>${act.length&&mrun?((mrun.total_est-tNeed)/tNeed*100).toFixed(1)+'%':'—'}</b></div>
     </div>
   </section>
@@ -792,14 +792,15 @@ async function renderAll(){
     const pre=act.length?act.reduce((s,a)=>s+(a.pre_done||0),0):(run.done_before||0);   // 今天截单的货，前一晚（及更早）已提前做完
     const nD=[...new Set(S.actual.filter(a=>a.warehouse===w.code&&a.date>d).map(a=>a.date))].sort()[0];   // 这个仓的下一个截单日（周末无截单的仓会是周一）
     const np=nD?actualOf(w.code,nD).reduce((s,a)=>s+(a.pre_done||0),0):0;        // 下一截单日的货，今晚已提前做完
-    const tgt=run.target_date;   // 今天无截单（节假日）：这次运行按下一截单日的全部货量出预测
+    const tgt=run.target_date;
+    const live=d>=todayPT() && run.run_type!=='evening' && !act.some(a=>a.final);   // 当天还没到傍晚复核：实际需做 / 完成率 / 误差先不显示（白天只是半天的数，误差会很离谱）   // 今天无截单（节假日）：这次运行按下一截单日的全部货量出预测
     if(tgt){ T.tg++; T.tgd=T.tgd&&T.tgd<tgt?T.tgd:tgt; T.tdone+=run.done_before||0; }
     T.pre+=tgt?0:pre; T.np+=tgt?0:np;
-    T.e+=tgt?run.total_est:(m0?m0.total_est:0);T.a+=run.total_arrived;T.g+=run.gaylord;T.p+=run.pallets;T.v+=run.trucks;const B=curBL(w.code,d,run); T.bl+=B.n; if(act.length){T.need+=need;T.done+=done;T.cd=(T.cd||0)+cd;T.cdue=(T.cdue||0)+cdue;T.me+=mrun?mrun.total_est:run.total_est;T.has++;}
+    T.e+=tgt?run.total_est:(m0?m0.total_est:0);T.a+=run.total_arrived;T.g+=run.gaylord;T.p+=run.pallets;T.v+=run.trucks;const B=curBL(w.code,d,run); T.bl+=B.n; if(act.length&&!live){T.need+=need;T.done+=done;T.cd=(T.cd||0)+cd;T.cdue=(T.cdue||0)+cdue;T.me+=mrun?mrun.total_est:run.total_est;T.has++;}
     return `<tr><td><span class="wh-link" data-wh="${w.code}">${esc(w.code)}</span><div class="hint">${esc(w.wms_code||'')} · ${esc(w.name)}</div></td><td>${({evening:'傍晚',manual:'',morning:'早上'}[run.run_type] ?? '早上')} ${localTime(run)}${tgt?`<div class="hint">今天无截单 · 按 ${md(tgt)} 截单货量</div>`:''}${err&&err.run_at>run.run_at?' <span class="tag bad">最近失败</span>':''}</td>
       <td class="num"><b>${tgt?fmt(run.total_est):m0?fmt(m0.total_est):'—'}</b>${tgt?`<div class="hint">${md(tgt)} 截单</div>`:''}</td><td class="num">${fmt(run.total_arrived)}</td><td class="num">${fmt(run.gaylord)}</td><td class="num">${fmt(run.pallets)}</td><td class="num">${fmt(run.trucks)}</td><td class="num" title="截至当地 ${esc(B.at||'')}${B.first!==B.n?'；当天最早 '+fmt(B.first):''}">${B.n?`<span style="color:var(--bad)">${fmt(B.n)}</span>`:'0'}${B.first>B.n?`<div class="hint">已做 ${fmt(B.first-B.n)}</div>`:''}</td>
       <td class="num">${tgt?`${fmt(run.done_before||0)}<div class="hint">${md(tgt)} 的货已做 · 剩 ${fmt(Math.max(0,run.total_est-(run.done_before||0)))}</div>`:`${fmt(pre)}${np?`<div class="hint">${md(nD)} 的货已做 ${fmt(np)}</div>`:''}`}</td>
-      <td class="num bl">${act.length?fmt(need):'—'}</td><td class="num">${act.length?rateTag(cd,cdue):'—'}</td><td class="num">${act.length?errTag(mrun?mrun.total_est:run.total_est,need):'—'}</td></tr>`;}).join('');
+      ${live?`<td class="num bl" colspan="3"><span class="hint" title="实际需做 / 完成率 / 早上预测误差在傍晚复核后显示（白天货还没做完，数不准）">傍晚复核后显示</span></td>`:`<td class="num bl">${act.length?fmt(need):'—'}</td><td class="num">${act.length?rateTag(cd,cdue):'—'}</td><td class="num">${act.length?errTag(mrun?mrun.total_est:run.total_est,need):'—'}</td>`}</tr>`;}).join('');
   // 全美按服务商
   const byC={}; runs.forEach(({run})=>{ if(!run) return; (S.lines[run.id]||[]).forEach(l=>{ const k=l.cat+'|'+l.carrier; const o=byC[k]=byC[k]||{cat:l.cat,carrier:l.carrier,est:0,arr:0,g:0,p:0,v:0,n:0}; o.est+=l.est;o.arr+=l.arrived;o.g+=l.gaylord||0;o.p+=l.pallets||0;o.v+=l.trucks||0;o.n++; }); });
   const cRows=Object.values(byC).sort((a,b)=>(a.cat>b.cat?1:a.cat<b.cat?-1:0)||b.est-a.est).map(o=>`<tr><td>${o.cat==='京东尾程'?'🚚':'🤝'} <b>${esc(o.carrier)}</b></td><td class="num"><b>${fmt(o.est)}</b></td><td class="num">${fmt(o.arr)}</td><td class="num">G${fmt(o.g)}${o.p?` / 托${fmt(o.p)}`:''}</td><td class="num">${o.cat==='京东尾程'?fmt(o.v):'—'}</td><td class="num">${o.n}</td></tr>`).join('');
