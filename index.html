@@ -776,6 +776,9 @@ const DATES = FORECAST_DATA.dates;
 const CARRIER_ORDER = ['USPS','UPS','FedEx Ground','FedEx Express','DHL','GOFO','UNIUNI','Speedx','Amazon Shipping'];
 // 规范容器交接（交接时绑车号）的仓库+服务商：车数/托数/单量直接取 iWMS 交接数据，不用人工填报
 const HO_COMBOS = new Set(['ONT-LG-4-US|Amazon Shipping','EWR-LG-1-US|Amazon Shipping','EWR-LG-5-US|FedEx Ground']);
+// ATL2：11/30 起容器交接为主（iWMS 绑车号），没绑车号时按现场填报并标注；FedEx 不做交接，仍按出库扫描表
+const HO_SINCE = new Map(['UPS','Speedx','GOFO','UNIUNI','DHL','USPS'].map(c=>['ATL-SM-2-US|'+c,'2026-11-30']));
+for(const k of HO_SINCE.keys()) HO_COMBOS.add(k);
 const NO_PEAK_FC = new Set(['Amazon Shipping']);   // 大促预测表里没有的服务商：不计入大促累计 / 图表
 const REGIONS = [['ALL','全部'],['LA','洛杉矶'],['NJ','新泽西'],['ATL','亚特兰大'],['HOU','休斯敦'],['LAS','拉斯维加斯']];
 
@@ -863,11 +866,11 @@ async function loadDaily(){
   S.dLatest = Object.values(latest);
   S.dRuns = Object.values(first);                                  // 每仓每天的「当天第一次早上运行」= 当天预测
   const ids=S.dRuns.map(x=>x.id); const out=[];
-  for(let i=0;i<ids.length;i+=150){ const q=await sbAll(()=>sb.from('daily_forecast').select('warehouse,date,cat,carrier,est,gaylord,pallets,trucks').in('run_id',ids.slice(i,i+150)).eq('cat','京东尾程')); if(q.error) throw q.error; out.push(...q.data); }
+  for(let i=0;i<ids.length;i+=150){ const q=await sbAll(()=>sb.from('daily_forecast').select('warehouse,date,cat,carrier,est,gaylord,pallets,trucks,xfer_in,xfer_from').in('run_id',ids.slice(i,i+150)).eq('cat','京东尾程')); if(q.error) throw q.error; out.push(...q.data); }
   const fid=new Set(ids), lid=S.dLatest.map(x=>x.id).filter(id=>!fid.has(id)), lo=[];   // 早上之后的复核（15:00 / 18:00 / 刷新）
   for(let i=0;i<lid.length;i+=150){ const q=await sbAll(()=>sb.from('daily_forecast').select('warehouse,date,carrier,arrived').in('run_id',lid.slice(i,i+150)).eq('cat','京东尾程')); if(q.error) throw q.error; lo.push(...q.data); }
   S.dlReview = lo.filter(l=>DAILY_PEAK[l.carrier]).map(l=>({date:l.date, warehouse:l.warehouse, carrier:DAILY_PEAK[l.carrier], arrived:l.arrived||0}));
-  S.dl = out.filter(l=>DAILY_PEAK[l.carrier]).map(l=>({date:l.date, warehouse:l.warehouse, carrier:DAILY_PEAK[l.carrier], est:l.est||0, gaylord:l.gaylord||0, pallets:l.pallets||0, trucks:l.trucks||0}));
+  S.dl = out.filter(l=>DAILY_PEAK[l.carrier]).map(l=>({date:l.date, warehouse:l.warehouse, carrier:DAILY_PEAK[l.carrier], est:l.est||0, gaylord:l.gaylord||0, pallets:l.pallets||0, trucks:l.trucks||0, xfer_in:l.xfer_in||0, xfer_from:l.xfer_from||null}));
   S.daily = S.dl.map(l=>({date:l.date, warehouse:l.warehouse, carrier:l.carrier, est:l.est}));
   const a = await sbAll(()=>sb.from('daily_actual').select('warehouse,date,cat,carrier,due,pre_done').eq('cat','京东尾程').gte('date',rf).lte('date',rt));
   if(a.error) throw a.error;
@@ -927,10 +930,10 @@ function setHandover(rows){
 }
 const hoRaw = (wh,c,d) => (S.ho||{})[wh+'|'+c+'|'+d];
 // 容器交接格子：优先 iWMS 绑车；iWMS 当天一辆都没绑、但有人工填报 → 按填报算（只对 NJ1 Amazon，LAX4 不变）
-const HO_FALLBACK = new Set(['EWR-LG-1-US|Amazon Shipping']);
+const HO_FALLBACK = new Set(['EWR-LG-1-US|Amazon Shipping', ...HO_SINCE.keys()]);
 const hasManual = (wh,c,d) => (S.pickups||[]).some(r=>!r.voided&&r.kind!=='admin'&&r.warehouse===wh&&r.carrier===c&&r.date===d);
 const hoOf = (wh,c,d) => { const h=hoRaw(wh,c,d); return (h && HO_FALLBACK.has(wh+'|'+c) && !(h.trucks>0) && hasManual(wh,c,d)) ? undefined : h; };
-const hoNote = (wh,c,d) => (d && isHo(wh,c) && hoRaw(wh,c,d) && !hoOf(wh,c,d)) ? `<div class="o" style="font-size:11px;color:#2a5bd7" title="iWMS 当天交接没录 Trailer 号，暂按现场填报计车">iWMS 未绑车 · 按填报</div>` : '';
+const hoNote = (wh,c,d) => (d && isHo(wh,c,d) && hoRaw(wh,c,d) && !hoOf(wh,c,d)) ? `<div class="o" style="font-size:11px;color:#2a5bd7" title="iWMS 当天交接没录 Trailer 号，暂按现场填报计车">iWMS 未绑车 · 按填报</div>` : '';
 // 绑车：实际绑车 = iWMS 里绑了车号的车数 / 板数；应绑车 = 实际绑车 + 未绑车号的板数按 53 尺 30 板一车折算
 const HO_PER_TRUCK = 30;
 const HOC = {b:'#E1251B', n:'#0f172a', f:'#64748b'};
@@ -939,7 +942,7 @@ const hoLabel = f => `<span style="color:${HOC.b}">实际绑车</span> / <span s
 const hoBind = ho => { const late=ho.unbound_late||0, tot=(ho.containers||0)-late, bc=(ho.trailers||[]).reduce((t,x)=>t+(x.containers||0),0);
   const bound=ho.trucks||0;   // 应绑车 = 已绑的车 + 没绑车号的板数 ÷ 30（已绑的车按实际车数算；最后一车走后才交接的板算下一车，不计当天）
   return {bound, need: bound + Math.ceil(Math.max(0,tot-bc)/HO_PER_TRUCK), boundCont:bc, totCont:tot, late}; };
-const isHo = (wh,c) => HO_COMBOS.has(wh+'|'+c);
+const isHo = (wh,c,d) => { const k=wh+'|'+c; if(!HO_COMBOS.has(k)) return false; const s0=HO_SINCE.get(k); return !s0 || (d||S.dDate||refToday())>=s0; };
 // 出库扫描表（ATL2 FedEx，Google 表格每柜扫描单号）：有当天扫描记录 → 这一格按表格显示（车数 = 柜子数，单量 = 扫描件数）；填报照常可填、不删，只用来核对柜号
 const SCAN_COMBOS = new Map([['ATL-SM-2-US|FedEx Ground','2026-11-17']]);
 const scanOf = (wh,c,d) => (S.scan||{})[wh+'|'+c+'|'+d];
@@ -1046,9 +1049,9 @@ function renderHero(){
   // 容器交接：当天（选了日期就是那天，否则今天）实际绑车 / 应绑车（53 尺 30 板一车）
   const hoDay = S.f.date || refToday();
   const hoSel = Object.values(S.ho||{}).filter(r=>r.date===hoDay&&whPass(r.warehouse)&&S.f.carriers.has(r.carrier)).map(hoBind);
-  const hoFu = fcRows([hoDay]).filter(r=>isHo(r.warehouse,r.carrier)&&whPass(r.warehouse)&&S.f.carriers.has(r.carrier)).reduce((t,r)=>t+(r.fc_units||0),0);
+  const hoFu = fcRows([hoDay]).filter(r=>isHo(r.warehouse,r.carrier,hoDay)&&whPass(r.warehouse)&&S.f.carriers.has(r.carrier)).reduce((t,r)=>t+(r.fc_units||0),0);
   const hoB = hoSel.reduce((t,x)=>t+x.bound,0), hoN = hoSel.reduce((t,x)=>t+x.need,0), hoBC = hoSel.reduce((t,x)=>t+x.boundCont,0), hoTC = hoSel.reduce((t,x)=>t+x.totCont,0);
-  const hoFc = (S.dl||[]).filter(r=>isHo(r.warehouse,r.carrier)&&toDate.includes(r.date)&&whPass(r.warehouse)&&S.f.carriers.has(r.carrier)).reduce((t,r)=>t+(r.gaylord||0)+(r.pallets||0),0);   // 早上预测 Gaylord+托盘
+  const hoFc = (S.dl||[]).filter(r=>isHo(r.warehouse,r.carrier,r.date)&&toDate.includes(r.date)&&whPass(r.warehouse)&&S.f.carriers.has(r.carrier)).reduce((t,r)=>t+(r.gaylord||0)+(r.pallets||0),0);   // 早上预测 Gaylord+托盘
   const pAct = totalFc ? acTo/totalFc*100 : 0, pPlan = totalFc ? fcTo/totalFc*100 : 0;
   const vsPlan = fcTo ? Math.round(acTo/fcTo*100) : null;
   const today0 = refToday(), dA = S.dailyActual.filter(r=>S.f.carriers.has(r.carrier)&&whPass(r.warehouse)&&!NO_PEAK_FC.has(r.carrier));
@@ -1179,7 +1182,11 @@ function renderCharts(){
 function offOf(wh,c,day){ return (S.off||[]).find(r=>r.date===day&&r.carrier===c&&(!r.warehouse||r.warehouse===wh)) || null; }
 function offCell(wh,c,off){ return `<td><div class="cell st-na" title="${esc(wh)} · ${c} · 今日不提货${off.note?'（'+esc(off.note)+'）':''}"><div class="u" style="font-size:14px">⛔ 今日不提货</div><div class="o">${esc(off.note||'管理员标记')}</div></div></td>`; }
 function offDay(){ return S.mode==='daily' ? (S.dDate||refToday()) : (S.f.date || (DATES.includes(refToday())?refToday():null)); }
-function ruleOf(wh,c){ const R=S.rules||[]; return R.find(r=>r.warehouse===wh&&r.carrier===c) || R.find(r=>r.warehouse===wh&&r.carrier==='*') || null; }
+function ruleOf(wh,c,d){ const R=(S.rules||[]).filter(r=>!r.since||!d||d>=r.since); return R.find(r=>r.warehouse===wh&&r.carrier===c) || R.find(r=>r.warehouse===wh&&r.carrier==='*') || null; }
+// 转运（如 LAX4 SpeedX → LAX2）：生效日起源仓这格不要求填报、不算预测车数和货量，并到目标仓
+function xferRule(wh,c,d){ const r=ruleOf(wh,c,d); return r&&r.mode==='transfer'&&r.carrier===c ? r : null; }
+const xinNote = f => { const x=f.reduce((t,r)=>t+(+r.xfer_in||0),0); if(!x) return ''; const fr=(f.find(r=>r.xfer_from)||{}).xfer_from; return `<div class="o" style="font-size:11px;color:#2a5bd7" title="${esc(fr||'')} 转运过来的单量，已并入本格预测单量和车数">含 ${esc(fr?whAlias(fr):'')} 转运 ${fmt(x)} 单</div>`; };
+const whAlias = code => (whOf(code)||{}).alias || code;
 // iWMS 当天该仓该服务商的实际单量（今天截单的全部订单，含前一晚提前做完的）
 function iwmsOrders(wh,c,day){ const a=(S.dailyActual||[]).filter(r=>r.warehouse===wh&&r.carrier===c&&r.date===day); if(!a.length) return null;
   const due=a.reduce((s,r)=>s+(r.need||0)+(r.pre||0),0), pk=a.reduce((s,r)=>s+(r.packed||0),0), v=due||pk;
@@ -1187,9 +1194,12 @@ function iwmsOrders(wh,c,day){ const a=(S.dailyActual||[]).filter(r=>r.warehouse
 // 仓库行的标注：整仓无需填报（协同单）或部分服务商无需填报
 function ruleWhTag(wh){ const R=(S.rules||[]).filter(r=>r.warehouse===wh); if(!R.length) return '';
   const all=R.find(r=>r.carrier==='*'); if(all) return `<span class="rule-tag" title="${esc(all.note||'')}">${esc(all.label||'')} · 无需填报</span>`;
-  const cs=R.filter(r=>r.mode!=='none').map(r=>r.carrier); return cs.length?`<span class="rule-tag" title="${esc(R.map(r=>r.carrier+'：'+(r.note||r.label)).join('；'))}">${esc(cs.join(' / '))} 无需填报</span>`:''; }
-function ruleCell(rule,wh,c,fu,fOrd,hasOrdFc,day,future){
+  const cs=R.filter(r=>r.mode!=='none'&&r.mode!=='transfer').map(r=>r.carrier); const xs=R.filter(r=>r.mode==='transfer'&&(!r.since||(S.dDate||refToday())>=r.since)); const xt=xs.length?`<span class="rule-tag" title="${esc(xs.map(r=>r.note||'').join('；'))}">${esc(xs.map(r=>r.carrier+' 转运至 '+whAlias(r.to_wh)).join(' / '))}</span>`:'';
+  if(!cs.length) return xt; return `<span class="rule-tag" title="${esc(R.map(r=>r.carrier+'：'+(r.note||r.label)).join('；'))}">${esc(cs.join(' / '))} 无需填报</span>`+(xt?' '+xt:''); }
+function ruleCell(rule,wh,c,fu,fOrd,hasOrdFc,day,future,pn){
   const unit=unitOf(c)==='pallet'?'板':'车', tag=`<span class="rule-tag">${esc(rule.label||'')}</span>`, title=`${esc(wh)} · ${c} · ${esc(rule.note||rule.label||'')}`;
+  if(rule.mode==='transfer'){ const to=whAlias(rule.to_wh);
+    return {html:`<td><div class="cell st-na" title="${esc(wh)} · ${c} · ${esc(rule.note||('转运至 '+to+'，货量和车数并到 '+to))}"><div class="u">转运至 ${esc(to)}</div><div class="o">不要求填报 · 不计本仓${fu?` · 黑五预测 ${fmt(fu)} ${unit}`:''}</div>${pn?`<div class="o" style="font-size:11px">现场已填 ${pn} 车（保留，不计）</div>`:''}</div></td>`, ao:0}; }
   if(rule.mode==='none') return {html:`<td><div class="cell st-na" title="${title}"><div class="u">无此业务</div><div class="o">黑五预测 ${fmt(fu)} ${unit}${hasOrdFc?` · ${fmt(fOrd)} 单`:''}</div></div></td>`, ao:0};
   const io=future?null:iwmsOrders(wh,c,day);
   const ord=`单 ${io==null?'—':fmt(io)} / ${hasOrdFc?fmt(fOrd):'—'}`;
@@ -1221,26 +1231,26 @@ function renderMatrix(){
     let rowHas=false, cells='', fo=0, ao=0;
     for(const c of carriers){
       const f=fc.filter(r=>r.warehouse===w.code&&r.carrier===c), p=pk.filter(r=>r.warehouse===w.code&&r.carrier===c);
-      const hasCombo=S.forecast.some(r=>r.warehouse===w.code&&r.carrier===c) || isHo(w.code,c);
+      const hasCombo=S.forecast.some(r=>r.warehouse===w.code&&r.carrier===c) || isHo(w.code,c,day);
       if(!hasCombo && !p.length){ cells+='<td></td>'; continue; }
       rowHas=true;
       { const off=offOf(w.code,c,day); if(off && !p.length && !future){ cells+=offCell(w.code,c,off); continue; } }
       const fu=f.reduce((s,r)=>s+(r.fc_units||0),0), fOrd=f.reduce((s,r)=>s+(r.fc_orders||0),0), hasOrdFc=f.some(r=>r.fc_orders!=null);
-      const rule=ruleOf(w.code,c);
-      if(rule && !p.length && !isHo(w.code,c)){ const rc=ruleCell(rule,w.code,c,fu,fOrd,hasOrdFc,day,future); if(rule.mode!=='none'){ fo+=fOrd; ao+=rc.ao; } cells+=rc.html; continue; }
+      const rule=ruleOf(w.code,c,day);
+      if(rule && (rule.mode==='transfer' || (!p.length && !isHo(w.code,c,day)))){ const rc=ruleCell(rule,w.code,c,fu,fOrd,hasOrdFc,day,future,p.length); if(rule.mode!=='none'&&rule.mode!=='transfer'){ fo+=fOrd; ao+=rc.ao; } cells+=rc.html; continue; }
       { const sc=!future&&scanOf(w.code,c,day); if(sc){ fo+=fOrd; ao+=sc.packages||0; cells+=scanCell(w.code,c,sc,fu,fOrd,hasOrdFc,day); continue; } }
       const ho=hoOf(w.code,c,day);
       if(ho){ fo+=fOrd; ao+=ho.packages; cells+=hoCell(w.code,c,ho,fu,fOrd,hasOrdFc,future); continue; }
-      if(isHo(w.code,c) && !fu && !future && !p.length){ cells+=`<td><div class="cell st-auto"><div class="u">—</div><div class="o">${hasOrdFc?'单 — / '+fmt(fOrd):'容器交接'}</div><div class="s">待容器交接</div></div></td>`; continue; }
+      if(isHo(w.code,c,day) && !fu && !future && !p.length){ cells+=`<td><div class="cell st-auto"><div class="u">—</div><div class="o">${hasOrdFc?'单 — / '+fmt(fOrd):'容器交接'}</div><div class="s">待容器交接</div></div></td>`; continue; }
       const au = unitOf(c)==='pallet' ? p.reduce((s,r)=>s+(r.pallets||0),0) : p.length;
       const aOrd=p.reduce((s,r)=>s+(r.orders||0),0);
       fo+=fOrd; ao+=aOrd;
-      const st=(isHo(w.code,c)&&!au&&!future)?['st-none','待容器交接']:(hoRaw(w.code,c,day)&&!hoOf(w.code,c,day)&&!fu)?['st-auto','']:(status(au,fu,future)||['st-none','—']);
+      const st=(isHo(w.code,c,day)&&!au&&!future)?['st-none','待容器交接']:(hoRaw(w.code,c,day)&&!hoOf(w.code,c,day)&&!fu)?['st-auto','']:(status(au,fu,future)||['st-none','—']);
       const trucksNote = unitOf(c)==='pallet' && p.length ? ` · ${p.length}车` : '';
       // 按车计的服务商：另起一行显示托数 = 填报托数 / 早上预测的 Gaylord + 托盘
       const aPal=p.reduce((s,r)=>s+(r.pallets||0),0), fPal=(S.dl||[]).filter(r=>r.warehouse===w.code&&r.carrier===c&&r.date===day).reduce((s,r)=>s+(r.gaylord||0)+(r.pallets||0),0);
       const palLine = unitOf(c)==='truck' && (aPal||fPal) && !(w.code==='ONT-LG-5-US'&&c==='FedEx Ground') ? `<div class="o">托 ${future?'—':fmt(aPal)} / ${fPal?fmt(fPal):'—'}</div>` : '';
-      cells+=`<td><div class="cell ${st[0]}" title="${esc(w.code)} · ${c}"><div class="u">${future?'—':fmt(au)} / ${fmt(fu)}</div><div class="o">${hasOrdFc||aOrd?`单 ${future?'—':fmt(aOrd)} / ${hasOrdFc?fmt(fOrd):'—'}`:'无单量预测'}${trucksNote}</div>${palLine}${subLine(w.code,c,p)}${hoNote(w.code,c,day)}${scanNote(w.code,c,day)}<div class="s">${st[1]}</div></div></td>`;
+      cells+=`<td><div class="cell ${st[0]}" title="${esc(w.code)} · ${c}"><div class="u">${future?'—':fmt(au)} / ${fmt(fu)}</div><div class="o">${hasOrdFc||aOrd?`单 ${future?'—':fmt(aOrd)} / ${hasOrdFc?fmt(fOrd):'—'}`:'无单量预测'}${trucksNote}</div>${palLine}${subLine(w.code,c,p)}${xinNote(f)}${hoNote(w.code,c,day)}${scanNote(w.code,c,day)}<div class="s">${st[1]}</div></div></td>`;
     }
     if(!rowHas) continue; any=true;
     h+=`<tr><td class="wh"><div class="whname"><b>${esc(w.code)}</b><small>${esc(w.name)} · ${esc(w.alias||'')}</small>${ruleWhTag(w.code)?`<div style="margin-top:4px">${ruleWhTag(w.code)}</div>`:''}${hbTag(w.code)}</div></td>${cells}<td class="num"><b>${future?'—':fmt(ao)}</b><br><span style="color:var(--ink3)">/ ${fmt(fo)}</span></td></tr>`;
@@ -1255,7 +1265,7 @@ function renderMissing(){
   if(!day){ $('missHint').textContent='大促窗口外'; $('missing').innerHTML=`<div class="empty">选择一个日期查看未填报的仓库与服务商</div>`; return; }
   if(day>refToday()){ $('missHint').textContent='尚未开始'; $('missing').innerHTML=`<div class="empty">${md(day)} 尚未开始</div>`; return; }
   const fc=fcRows([day]).filter(r=>r.fc_units>0), pk=pkRows([day]);
-  const miss=fc.filter(r=>!isHo(r.warehouse,r.carrier)&&!ruleOf(r.warehouse,r.carrier)&&!offOf(r.warehouse,r.carrier,day)&&!pk.some(p=>p.warehouse===r.warehouse&&p.carrier===r.carrier));
+  const miss=fc.filter(r=>!isHo(r.warehouse,r.carrier,day)&&!ruleOf(r.warehouse,r.carrier,day)&&!offOf(r.warehouse,r.carrier,day)&&!pk.some(p=>p.warehouse===r.warehouse&&p.carrier===r.carrier));
   $('missHint').textContent = `${miss.length} / ${fc.length} 项未填`;
   $('missing').innerHTML = miss.length ? miss.sort((a,b)=>a.warehouse.localeCompare(b.warehouse)).map(r=>`<div class="miss"><div><b>${esc(r.warehouse)}</b> · ${r.carrier}<br><small>${esc(whOf(r.warehouse).name)}${r.mode?` · ${r.mode==='pickup'?'服务商上门':'我方送网点'}`:''}</small></div><div style="text-align:right">预测 ${fmt(r.fc_units)} ${unitOf(r.carrier)==='pallet'?'板':'车'}<br><small>${r.fc_orders!=null?fmt(r.fc_orders)+' 单':'无单量预测'}</small></div></div>`).join('') : `<div class="empty">全部已填报 ✓</div>`;
 }
@@ -1412,12 +1422,13 @@ function renderDailyMatrix(){
       if(!f.length && !p.length){ cells+='<td></td>'; continue; }
       rowHas=true;
       { const off=offOf(w.code,c,day); if(off && !p.length){ cells+=offCell(w.code,c,off); continue; } }
+      { const xr=xferRule(w.code,c,day); if(xr){ cells+=ruleCell(xr,w.code,c,0,0,false,day,false,p.length).html; continue; } }
       const pt=sumBy(f,'trucks'), est=sumBy(f,'est'), g=sumBy(f,'gaylord'), pl=sumBy(f,'pallets'); fo+=est;
       { const sc=scanOf(w.code,c,day); if(sc){ cells+=scanCell(w.code,c,sc,pt,est,f.length>0,day); continue; } }
       const ho=hoOf(w.code,c,day);
       if(ho){ cells+=hoCell(w.code,c,ho,pt,est,f.length>0,false); continue; }
       const st=status(p.length, pt, false)||['st-none','—'];
-      cells+=`<td><div class="cell ${st[0]}" title="${esc(w.code)} · ${c} · 预测 ${fmt(est)} 单 · Gaylord ${fmt(g)} · 托盘 ${fmt(pl)}"><div class="u">${fmt(p.length)} / ${fmt(pt)}</div><div class="o">${f.length?`单 ${fmt(est)} · G${fmt(g)}${pl?' 托'+fmt(pl):''}`:'无早上预测'}</div>${subLine(w.code,c,p)}${hoNote(w.code,c,day)}${scanNote(w.code,c,day)}<div class="s">${st[1]}</div></div></td>`;
+      cells+=`<td><div class="cell ${st[0]}" title="${esc(w.code)} · ${c} · 预测 ${fmt(est)} 单 · Gaylord ${fmt(g)} · 托盘 ${fmt(pl)}"><div class="u">${fmt(p.length)} / ${fmt(pt)}</div><div class="o">${f.length?`单 ${fmt(est)} · G${fmt(g)}${pl?' 托'+fmt(pl):''}`:'无早上预测'}</div>${subLine(w.code,c,p)}${xinNote(f)}${hoNote(w.code,c,day)}${scanNote(w.code,c,day)}<div class="s">${st[1]}</div></div></td>`;
     }
     if(!rowHas) continue; any=true;
     h+=`<tr><td class="wh"><div class="whname"><b>${esc(w.code)}</b><small>${esc(w.name)} · ${esc(w.alias||'')}</small>${ruleWhTag(w.code)?`<div style="margin-top:4px">${ruleWhTag(w.code)}</div>`:''}${hbTag(w.code)}</div></td>${cells}<td class="num"><b>${fmt(fo)}</b></td></tr>`;
@@ -1430,7 +1441,7 @@ function renderDailyMissing(){
   $('missTitle').textContent = `未填报提醒 · ${md(day)} 周${wd(day)}`;
   const L=dLines(day).filter(r=>r.trucks>0), pk=pkRows([day]);
   const by={}; L.forEach(r=>{ const k=r.warehouse+'|'+r.carrier; by[k]=by[k]||{warehouse:r.warehouse,carrier:r.carrier,trucks:0,est:0}; by[k].trucks+=r.trucks; by[k].est+=r.est; });
-  const all=Object.values(by).filter(r=>!isHo(r.warehouse,r.carrier)&&!offOf(r.warehouse,r.carrier,day)), miss=all.filter(r=>!pk.some(p=>p.warehouse===r.warehouse&&p.carrier===r.carrier));
+  const all=Object.values(by).filter(r=>!isHo(r.warehouse,r.carrier,day)&&!xferRule(r.warehouse,r.carrier,day)&&!offOf(r.warehouse,r.carrier,day)), miss=all.filter(r=>!pk.some(p=>p.warehouse===r.warehouse&&p.carrier===r.carrier));
   $('missHint').textContent = all.length ? `${miss.length} / ${all.length} 项未填` : '按早上预测的预派车提醒';
   $('missing').innerHTML = !all.length ? `<div class="empty">${md(day)} 还没有早上预测</div>`
     : miss.length ? miss.sort((a,b)=>a.warehouse.localeCompare(b.warehouse)).map(r=>`<div class="miss"><div><b>${esc(r.warehouse)}</b> · ${r.carrier}<br><small>${esc(whOf(r.warehouse).name)}</small></div><div style="text-align:right"><b>${fmt(r.trucks)} 车</b><br><small>预测 ${fmt(r.est)} 单</small></div></div>`).join('')
