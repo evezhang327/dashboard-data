@@ -176,7 +176,10 @@ async function loadDaily(){
   if(r){
     $('runInfo').textContent='最近更新 '+new Date(r.run_at).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' PT';
     const d=r.detail||{}; let msg=[];
-    if(d.gofo&&d.gofo!=='ok'&&!/^ok/.test(d.gofo)) msg.push('GOFO 未核对（DMS 登录可能已过期，GOFO 暂用 ISC 数据）');
+    const note=String(r.note||''), gNote=(note.match(/GOFO[^"'\]]*/)||[''])[0];
+    if(d.gofo&&d.gofo!=='ok'&&!/^ok/.test(d.gofo)) msg.push(/supabase|timed out|timeout|504/i.test(gNote)?'GOFO 未核对（写入看板数据库超时，不是 DMS 登录问题；下次更新会补上，GOFO 暂用 ISC 数据）'
+      :/登录|login|401|403|token/i.test(gNote)?'GOFO 未核对（DMS 登录可能已过期，GOFO 暂用 ISC 数据）':'GOFO 未核对（GOFO 暂用 ISC 数据）'+(gNote?'：'+gNote.slice(0,60):''));
+    if(/分类失败|scan_refresh/.test(note)) msg.push('包裹分类这次没更新完（数据库超时），显示的是上一次的分类');
     if(d.isc&&d.isc!=='ok') msg.push('ISC 抓取失败，本次揽收/妥投未更新');
     if(r.note&&!msg.length&&r.status!=='ok') msg.push(r.note);
     $('banner').innerHTML=msg.length?`<div class="banner">${esc(msg.join('；'))}</div>`:'';
