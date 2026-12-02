@@ -271,9 +271,9 @@ function renderCarriers(){
   const unit=(S.carriers.find(c=>c.code===S.carrier)||{}).unit;
 }
 function renderExc(){
-  $('exc').innerHTML = t('excs').filter(([v])=>!(S.admin&&v==='')).map(([v,l])=>`<span class="chip ${v===''?'none':''} ${S.exc===v?'on':''}" data-exc="${esc(v)}">${esc(l)}</span>`).join('');
-  $('note').style.display = (S.exc||S.admin) ? '' : 'none';
-  $('note').placeholder = S.admin ? '备注（必填）：说明异常情况' : '';
+  $('exc').innerHTML = t('excs').filter(([v])=>!(S.rep&&v==='')).map(([v,l])=>`<span class="chip ${v===''?'none':''} ${S.exc===v?'on':''}" data-exc="${esc(v)}">${esc(l)}</span>`).join('');
+  $('note').style.display = (S.exc||S.rep) ? '' : 'none';
+  $('note').placeholder = S.rep ? '备注（必填）：说明异常情况' : '';
 }
 function renderPhotos(){
   $('photos').innerHTML = S.photos.map((p,i)=>`<div class="ph"><img src="${p.url}" alt=""><button data-del="${i}" aria-label="remove">×</button></div>`).join('') +
@@ -311,8 +311,8 @@ const clientId = store.get('cid','') || (()=>{ const v=uuid(); store.set('cid',v
 function validate(){
   const w=whObj(); const unit=(S.carriers.find(c=>c.code===S.carrier)||{}).unit;
   if(!w) return 'e_wh'; if(!S.carrier) return 'e_carrier';
-  if(isDropSel() && !S.admin) return null;
-  if(S.admin){ if(!$('arrived').value) return 'e_arrived'; if(!S.exc) return 'e_exc'; if(!$('note').value.trim()) return 'e_note_adm'; return null; }
+  if(isDropSel() && !S.rep) return null;
+  if(S.rep){ if(!$('arrived').value) return 'e_arrived'; if(!S.exc) return 'e_exc'; if(!$('note').value.trim()) return 'e_note_adm'; return null; }
   if(!$('trailer').value.trim()) return 'e_trailer'; if(!$('dock').value.trim()) return 'e_dock'; if(!$('arrived').value) return 'e_arrived';
   if($('orders').value!=='' && +$('orders').value<0) return 'e_orders';
   if($('orders').value==='' && $('pallets').value==='') return 'e_pallets_req';
@@ -327,7 +327,7 @@ async function submit(){
   $('err').textContent='';
   const v=validate(); if(v){ $('err').textContent=t(v); $('err').scrollIntoView({block:'center',behavior:'smooth'}); return; }
   const w=whObj();
-  if(S.admin) return submitAdmin(w);
+  if(S.rep) return submitAdmin(w);
   if(isDropSel()) return submitDrop(w);
   const trailer=$('trailer').value.trim().toUpperCase().replace(/\s+/g,'');
   // 同日同 trailer 已登记：二次确认
@@ -456,19 +456,22 @@ function amodal(html){ $('amodalBox').innerHTML=html; $('amodal').classList.add(
 function amodalClose(){ $('amodal').classList.remove('on'); }
 function renderAdminBar(){
   if(!LIVE){ $('hAdmin').innerHTML=''; return; }
-  document.body.classList.toggle('admf', !!S.admin);
-  $('fAdmin').innerHTML = S.admin ? `<span>管理员报备模式：只登记异常，不计入到车数，无需照片 / Trailer / 单量（${esc(S.adminEmail||'')}）</span>` : '';
+  S.rep = !!(S.admin||S.reporter);       // 填报页按管理员报备显示：管理员 + 报备账号（report_admins）
+  document.body.classList.toggle('admf', S.rep);
+  $('fAdmin').innerHTML = S.rep ? `<span>${S.admin?'管理员':'报备账号'}报备模式：只登记异常，不计入到车数，无需照片 / Trailer / Dock / 单量（${esc(S.adminEmail||'')}）</span>` : '';
   renderExc();
   $('hRo').style.display = S.admin ? 'none' : '';
   $('hAdmin').innerHTML = S.admin
     ? `<div class="adm"><span>管理员模式：可修改、删除本仓记录（${esc(S.adminEmail||'')}）</span><button id="aLogout">退出</button></div>`
+    : S.reporter ? `<div class="adm"><span>报备账号（${esc(S.adminEmail||'')}）：登记页只登记异常，不能修改、删除记录</span><button id="aLogout">退出</button></div>`
     : `<div style="text-align:right;margin:-4px 0 8px"><button id="aLogin" style="background:none;border:0;color:var(--ink3);font-size:12px;text-decoration:underline">管理员登录</button></div>`;
 }
 async function checkAdmin(){
   if(!LIVE) return;
   const { data:{ session } } = await sbA.auth.getSession();
-  S.admin=false; S.acct=!!session; S.adminEmail=session&&session.user&&session.user.email;
-  if(session){ const r=await sbA.rpc('is_admin'); S.admin=!!r.data; }
+  S.admin=false; S.reporter=false; S.acct=!!session; S.adminEmail=session&&session.user&&session.user.email;
+  if(session){ const r=await sbA.rpc('is_admin'); S.admin=!!r.data;
+    if(!S.admin){ try{ const q=await sbA.rpc('is_reporter'); S.reporter=!!q.data; }catch(e){} } }
   renderAdminBar(); if(S.tab==='tasks') renderDrops();
 }
 function adminLogin(){
@@ -479,7 +482,7 @@ function adminLogin(){
   $('aGo').onclick=async()=>{ $('aErr').textContent='';
     const { error } = await sbA.auth.signInWithPassword({ email:$('aEmail').value.trim(), password:$('aPwd').value });
     if(error){ $('aErr').textContent='登录失败：'+error.message; return; }
-    await checkAdmin(); if(!S.admin){ $('aErr').textContent='该账号不在管理员名单里'; return; }
+    await checkAdmin(); if(!S.admin&&!S.reporter){ $('aErr').textContent='该账号不在管理员名单里'; return; }
     amodalClose(); loadHistory(); };
 }
 function adminEdit(id){
@@ -527,7 +530,7 @@ function adminDelete(id){
 }
 document.addEventListener('click', async e=>{
   if(e.target.id==='aLogin') return adminLogin();
-  if(e.target.id==='aLogout'){ await sbA.auth.signOut(); S.admin=false; renderAdminBar(); return loadHistory(); }
+  if(e.target.id==='aLogout'){ await sbA.auth.signOut(); S.admin=false; S.reporter=false; S.acct=false; renderAdminBar(); return loadHistory(); }
   if(e.target===$('amodal')) return amodalClose();
   const a=e.target.closest('[data-aedit]'); if(a) return adminEdit(a.dataset.aedit);
   const d=e.target.closest('[data-adel]'); if(d) return adminDelete(d.dataset.adel);
@@ -584,7 +587,7 @@ const baseOf=code=>carrierInfo(code).base||code;
 const isDropSel=()=>{ const w=whObj(); return !!(w&&w.code===DROP_WH&&carrierInfo(S.carrier).drop); };
 const dispCarrier=r=>r.sub_carrier?('FedEx '+r.sub_carrier):r.carrier;
 function applyMode(){
-  const w=whObj(), lax5=!!(w&&w.code===DROP_WH), drop=isDropSel()&&!S.admin;
+  const w=whObj(), lax5=!!(w&&w.code===DROP_WH), drop=isDropSel()&&!S.rep;
   document.body.classList.toggle('dropf', drop);
   $('arrLbl').textContent = drop ? L('开始装载时间','Loading start time') : t('arrived');
   $('submit').textContent = drop ? L('提交 · 开始装载','Submit · start loading') : t('submit');
@@ -791,7 +794,7 @@ function openManage(id){
 document.addEventListener('click', e=>{
   const mg=e.target.closest('[data-dmng]'); if(mg) return openManage(mg.dataset.dmng);
   if(e.target.id==='dLogin') return dropLogin();
-  if(e.target.id==='dLogout'){ sbA.auth.signOut().then(()=>{ S.acct=false; S.admin=false; renderAdminBar(); renderDrops(); }); return; }
+  if(e.target.id==='dLogout'){ sbA.auth.signOut().then(()=>{ S.acct=false; S.admin=false; S.reporter=false; renderAdminBar(); renderDrops(); }); return; }
   const a=e.target.closest('[data-dload]'); if(a) return openLoad(a.dataset.dload);
   const p=e.target.closest('[data-dpick]'); if(p) return openPick(p.dataset.dpick);
   if(e.target.id==='goTasks') return setTab('tasks');
