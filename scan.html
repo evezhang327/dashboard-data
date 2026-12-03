@@ -176,12 +176,16 @@ async function loadDaily(){
   if(r){
     $('runInfo').textContent='最近更新 '+new Date(r.run_at).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' PT';
     const d=r.detail||{}; let msg=[];
-    const note=String(r.note||''), gNote=(note.match(/GOFO[^"'\]]*/)||[''])[0];
+    const note=String(r.note||''), gNote=note.split('；').find(x=>/GOFO/.test(x))||'';
     if(d.gofo&&d.gofo!=='ok'&&!/^ok/.test(d.gofo)) msg.push(/supabase|timed out|timeout|504/i.test(gNote)?'GOFO 未核对（写入看板数据库超时，不是 DMS 登录问题；下次更新会补上，GOFO 暂用 ISC 数据）'
       :/登录|login|401|403|token/i.test(gNote)?'GOFO 未核对（DMS 登录可能已过期，GOFO 暂用 ISC 数据）':'GOFO 未核对（GOFO 暂用 ISC 数据）'+(gNote?'：'+gNote.slice(0,60):''));
     if(/分类失败|scan_refresh/.test(note)) msg.push('包裹分类这次没更新完（数据库超时），显示的是上一次的分类');
     if(d.isc&&d.isc!=='ok') msg.push('ISC 抓取失败，本次揽收/妥投未更新');
     if(r.note&&!msg.length&&r.status!=='ok') msg.push(r.note);
+    // 包裹分类在数据库后台跑（12/3 起）：最新一次请求还没跑完就提示
+    try{ const {data:q}=await sb.from('scan_refresh_req').select('requested_at,finished_at,error').order('id',{ascending:false}).limit(1); const x=(q||[])[0];
+      if(x&&!x.finished_at) msg.push('包裹分类正在后台更新（一般 2–5 分钟），完成后刷新页面即可看到最新分类');
+      else if(x&&x.error) msg.push('包裹分类后台更新失败：'+String(x.error).slice(0,60)); }catch(e){}
     $('banner').innerHTML=msg.length?`<div class="banner">${esc(msg.join('；'))}</div>`:'';
   } else { $('runInfo').textContent='还没有采集记录'; }
 }
