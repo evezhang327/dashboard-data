@@ -777,7 +777,8 @@ const CARRIER_ORDER = ['USPS','UPS','FedEx Ground','FedEx Express','DHL','GOFO',
 // 规范容器交接（交接时绑车号）的仓库+服务商：车数/托数/单量直接取 iWMS 交接数据，不用人工填报
 const HO_COMBOS = new Set(['ONT-LG-4-US|Amazon Shipping','EWR-LG-1-US|Amazon Shipping','EWR-LG-5-US|FedEx Ground']);
 // ATL2：11/30 起容器交接为主（iWMS 绑车号），没绑车号时按现场填报并标注；FedEx 不做交接，仍按出库扫描表
-const HO_SINCE = new Map(['UPS','Speedx','GOFO','UNIUNI','DHL','USPS'].map(c=>['ATL-SM-2-US|'+c,'2026-11-30']));
+const HO_SINCE = new Map([...['UPS','Speedx','GOFO','UNIUNI','DHL','USPS'].map(c=>['ATL-SM-2-US|'+c,'2026-11-30']),
+  ...['FedEx Ground','UPS','USPS'].map(c=>['ONT-LG-4-US|'+c,'2026-12-02'])]);   // LAX4：12/2 起 FedEx / UPS / USPS 也按交接绑车
 for(const k of HO_SINCE.keys()) HO_COMBOS.add(k);
 const NO_PEAK_FC = new Set(['Amazon Shipping']);   // 大促预测表里没有的服务商：不计入大促累计 / 图表
 const REGIONS = [['ALL','全部'],['LA','洛杉矶'],['NJ','新泽西'],['ATL','亚特兰大'],['HOU','休斯敦'],['LAS','拉斯维加斯']];
@@ -924,9 +925,10 @@ function loadRange(){ const dd=dailyDates(), t=refToday(); return [dd[0]<DATES[0
 function datesInScope(){ if(S.mode==='daily') return [S.dDate||refToday()]; return S.f.date ? [S.f.date] : DATES; }
 function fcRows(dates){ const ds=new Set(dates||datesInScope()); return S.forecast.filter(r=>ds.has(r.date)&&S.f.carriers.has(r.carrier)&&whPass(r.warehouse)); }
 function setHandover(rows){
-  S.ho = {}; S.hoRows = [];
-  for(const r of rows||[]){ if(!HO_COMBOS.has(r.warehouse+'|'+r.carrier)) continue; S.ho[r.warehouse+'|'+r.carrier+'|'+r.date]=r;
-    for(const t of (r.trailers||[])) S.hoRows.push({date:r.date, warehouse:r.warehouse, carrier:r.carrier, trailer_no:t.trailer, orders:t.packages, pallets:t.containers, auto:true}); }
+  S.ho = {}; S.hoRows = []; S.hoAll = {};
+  for(const r of rows||[]){ S.hoAll[r.warehouse+'|'+r.carrier+'|'+r.date]=r;   // 全部交接（含转运服务商的明细，如 LAX4 DHL）
+    if(!HO_COMBOS.has(r.warehouse+'|'+r.carrier)) continue; S.ho[r.warehouse+'|'+r.carrier+'|'+r.date]=r;
+    for(const t of (r.trailers||[])) if(!t.xfer) S.hoRows.push({date:r.date, warehouse:r.warehouse, carrier:r.carrier, trailer_no:t.trailer, orders:t.packages, pallets:t.containers, auto:true}); }
 }
 const hoRaw = (wh,c,d) => (S.ho||{})[wh+'|'+c+'|'+d];
 // 容器交接格子：优先 iWMS 绑车；iWMS 当天一辆都没绑、但有人工填报 → 按填报算（只对 NJ1 Amazon，LAX4 不变）
@@ -939,7 +941,7 @@ const HO_PER_TRUCK = 30;
 const HOC = {b:'#E1251B', n:'#0f172a', f:'#64748b'};
 const hoTriple = (b,n,f,big) => `<span style="color:${HOC.b}">${fmt(b)}</span> / <span style="color:${HOC.n}">${fmt(n)}</span>${f?` / <span style="color:${HOC.f}">${fmt(f)}</span>`:''}`;
 const hoLabel = f => `<span style="color:${HOC.b}">实际绑车</span> / <span style="color:${HOC.n}">应绑车</span>${f?` / <span style="color:${HOC.f}">黑五预测</span>`:''}`;
-const hoBind = ho => { const late=ho.unbound_late||0, tot=(ho.containers||0)-late, bc=(ho.trailers||[]).reduce((t,x)=>t+(x.containers||0),0);
+const hoBind = ho => { const late=ho.unbound_late||0, tot=(ho.containers||0)-late, bc=(ho.trailers||[]).reduce((t,x)=>t+(x.xfer?0:(x.containers||0)),0);
   const bound=ho.trucks||0;   // 应绑车 = 已绑的车 + 没绑车号的板数 ÷ 30（已绑的车按实际车数算；最后一车走后才交接的板算下一车，不计当天）
   return {bound, need: bound + Math.ceil(Math.max(0,tot-bc)/HO_PER_TRUCK), boundCont:bc, totCont:tot, late}; };
 const isHo = (wh,c,d) => { const k=wh+'|'+c; if(!HO_COMBOS.has(k)) return false; const s0=HO_SINCE.get(k); return !s0 || (d||S.dDate||refToday())>=s0; };
@@ -999,9 +1001,10 @@ function pkRows(dates){ const ds=new Set(dates||datesInScope());
 function hoCell(w,c,ho,fu,fOrd,hasOrdFc,future){
   // 容器交接：只数 iWMS 交接时绑了车号的车（车号对不对不管）
   const b = hoBind(ho);
-  const tips = (ho.trailers||[]).map(t=>`${t.trailer}：${fmt(t.containers)} 板`).join('\n');
+  const tips = (ho.trailers||[]).filter(t=>!t.xfer).map(t=>`${t.trailer}：${fmt(t.containers)} 板 · ${fmt(t.packages)} 票`).join('\n');
+  const xf = (ho.trailers||[]).find(t=>t.xfer);   // 车号写「转运」：转运到 LAX2，不算车
   const ck = future ? null : hoCheck(w,c,ho,b);
-  return `<td><div class="cell st-auto ho" title="${esc(w)} · ${c} · 容器交接（iWMS 绑车）\n${esc(tips)}${ck?'\n\n现场填报：\n'+esc(ck.tip):''}"><div class="u">${future?'—':fmt(b.bound)} <span class="ho-sub">辆</span></div><div class="o">托 ${fmt(b.boundCont)}</div>${ck?ck.html:''}<div class="s"><span class="ho-tag">容器交接</span></div></div></td>`;
+  return `<td><div class="cell st-auto ho" title="${esc(w)} · ${c} · 容器交接（iWMS 绑车）\n${esc(tips)}${ck?'\n\n现场填报：\n'+esc(ck.tip):''}"><div class="u">${future?'—':fmt(b.bound)} <span class="ho-sub">辆</span></div><div class="o">托 ${fmt(b.boundCont)}</div>${xf?`<div class="o" style="font-size:11px;color:#2a5bd7">转运 ${fmt(xf.packages)} 票</div>`:''}${ck?ck.html:''}<div class="s"><span class="ho-tag">容器交接</span></div></div></td>`;
 }
 // 容器交接 vs 现场填报交叉核对：同仓同服务商同一天的填报（托数 / 车数 / 车号）和 iWMS 交接对比，不一致就在格子里标出来
 function hoCheck(w,c,ho,b){
@@ -1009,7 +1012,7 @@ function hoCheck(w,c,ho,b){
   if(!fills.length) return {html:`<div class="o" style="font-size:11px;color:var(--ink3)">现场未填报</div>`, tip:'无'};
   const norm=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   const fp=fills.reduce((t,r)=>t+(+r.pallets||0),0), ft=fills.length;
-  const hoTr=new Set((ho.trailers||[]).map(t=>norm(t.trailer))), fTr=fills.map(r=>norm(r.trailer_no));
+  const hoTr=new Set((ho.trailers||[]).filter(t=>!t.xfer).map(t=>norm(t.trailer))), fTr=fills.map(r=>norm(r.trailer_no));
   const trMiss=fTr.filter(t=>t&&![...hoTr].some(h=>h.includes(t)||t.includes(h))).length;
   const dP=fp-b.boundCont, dT=ft-b.bound;
   const tip=fills.map(r=>`${r.trailer_no||'无车号'}：${r.pallets??'—'} 托${r.dock?' · Dock '+r.dock:''}`).join('\n');
@@ -1199,6 +1202,9 @@ function offCell(wh,c,off){ return `<td><div class="cell st-na" title="${esc(wh)
 function offDay(){ return S.mode==='daily' ? (S.dDate||refToday()) : (S.f.date || (DATES.includes(refToday())?refToday():null)); }
 function ruleOf(wh,c,d){ const R=(S.rules||[]).filter(r=>!r.since||!d||d>=r.since); return R.find(r=>r.warehouse===wh&&r.carrier===c) || R.find(r=>r.warehouse===wh&&r.carrier==='*') || null; }
 // 转运（如 LAX4 SpeedX → LAX2）：生效日起源仓这格不要求填报、不算预测车数和货量，并到目标仓
+// 转运服务商的 iWMS 交接明细（如 LAX4 DHL 跟哪辆车走了几票）
+function xferDetail(wh,c,d){ const h=(S.hoAll||{})[wh+'|'+c+'|'+d]; if(!h||!(h.trailers||[]).length) return '';
+  return `<div class="o" style="font-size:11px;color:#2a5bd7;line-height:1.35">${(h.trailers||[]).map(t=>`${t.xfer?'转运':'随车 '+esc(t.trailer)}：${fmt(t.packages)} 票`).join('<br>')}${h.unbound?`<br>未绑车 ${fmt(h.unbound)} 票`:''}</div>`; }
 function xferRule(wh,c,d){ const r=ruleOf(wh,c,d); return r&&r.mode==='transfer'&&r.carrier===c ? r : null; }
 const xinNote = f => { const x=f.reduce((t,r)=>t+(+r.xfer_in||0),0); if(!x) return ''; const fr=(f.find(r=>r.xfer_from)||{}).xfer_from; return `<div class="o" style="font-size:11px;color:#2a5bd7" title="${esc(fr||'')} 转运过来的单量，已并入本格预测单量和车数">含 ${esc(fr?whAlias(fr):'')} 转运 ${fmt(x)} 单</div>`; };
 const whAlias = code => (whOf(code)||{}).alias || code;
@@ -1214,7 +1220,7 @@ function ruleWhTag(wh){ const R=(S.rules||[]).filter(r=>r.warehouse===wh); if(!R
 function ruleCell(rule,wh,c,fu,fOrd,hasOrdFc,day,future,pn){
   const unit=unitOf(c)==='pallet'?'板':'车', tag=`<span class="rule-tag">${esc(rule.label||'')}</span>`, title=`${esc(wh)} · ${c} · ${esc(rule.note||rule.label||'')}`;
   if(rule.mode==='transfer'){ const to=whAlias(rule.to_wh);
-    return {html:`<td><div class="cell st-na" title="${esc(wh)} · ${c} · ${esc(rule.note||('转运至 '+to+'，货量和车数并到 '+to))}"><div class="u">转运至 ${esc(to)}</div><div class="o">不要求填报 · 不计本仓${fu?` · 黑五预测 ${fmt(fu)} ${unit}`:''}</div>${pn?`<div class="o" style="font-size:11px">现场已填 ${pn} 车（保留，不计）</div>`:''}</div></td>`, ao:0}; }
+    return {html:`<td><div class="cell st-na" title="${esc(wh)} · ${c} · ${esc(rule.note||('转运至 '+to+'，货量和车数并到 '+to))}"><div class="u">转运至 ${esc(to)}</div><div class="o">不要求填报 · 不计本仓${fu?` · 黑五预测 ${fmt(fu)} ${unit}`:''}</div>${pn?`<div class="o" style="font-size:11px">现场已填 ${pn} 车（保留，不计）</div>`:''}${xferDetail(wh,c,day)}</div></td>`, ao:0}; }
   if(rule.mode==='none') return {html:`<td><div class="cell st-na" title="${title}"><div class="u">无此业务</div><div class="o">黑五预测 ${fmt(fu)} ${unit}${hasOrdFc?` · ${fmt(fOrd)} 单`:''}</div></div></td>`, ao:0};
   const io=future?null:iwmsOrders(wh,c,day);
   const ord=`单 ${io==null?'—':fmt(io)} / ${hasOrdFc?fmt(fOrd):'—'}`;
@@ -1246,7 +1252,7 @@ function renderMatrix(){
     let rowHas=false, cells='', fo=0, ao=0;
     for(const c of carriers){
       const f=fc.filter(r=>r.warehouse===w.code&&r.carrier===c), p=pk.filter(r=>r.warehouse===w.code&&r.carrier===c);
-      const hasCombo=S.forecast.some(r=>r.warehouse===w.code&&r.carrier===c) || isHo(w.code,c,day);
+      const hasCombo=S.forecast.some(r=>r.warehouse===w.code&&r.carrier===c) || isHo(w.code,c,day) || (xferRule(w.code,c,day)&&(S.hoAll||{})[w.code+'|'+c+'|'+day]);
       if(!hasCombo && !p.length){ cells+='<td></td>'; continue; }
       rowHas=true;
       { const off=offOf(w.code,c,day); if(off && !p.length && !future){ cells+=offCell(w.code,c,off); continue; } }
@@ -1434,7 +1440,7 @@ function renderDailyMatrix(){
     let rowHas=false, cells='', fo=0;
     for(const c of carriers){
       const f=L.filter(r=>r.warehouse===w.code&&r.carrier===c), p=pk.filter(r=>r.warehouse===w.code&&r.carrier===c);
-      if(!f.length && !p.length){ cells+='<td></td>'; continue; }
+      if(!f.length && !p.length && !(xferRule(w.code,c,day)&&(S.hoAll||{})[w.code+'|'+c+'|'+day])){ cells+='<td></td>'; continue; }
       rowHas=true;
       { const off=offOf(w.code,c,day); if(off && !p.length){ cells+=offCell(w.code,c,off); continue; } }
       { const xr=xferRule(w.code,c,day); if(xr){ cells+=ruleCell(xr,w.code,c,0,0,false,day,false,p.length).html; continue; } }
