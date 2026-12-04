@@ -329,19 +329,22 @@ function renderDetail(){
   const scope=[d.date?('打包日 '+md(d.date)):'',d.wh?whn(d.wh):'',d.car||''].filter(Boolean);
   $('detScope').innerHTML=scope.length?`已筛选：${esc(scope.join(' · '))} <button class="btn sm" id="btnClr">清除</button>`:'';
   $('detCount').textContent=d.total!=null?`共 ${fmt(d.total)} 个包裹`:'';
-  if(!d.rows.length){ $('detTbl').innerHTML='<div class="empty">没有符合条件的异常包裹</div>'; $('btnMore').style.display='none'; return; }
+  if(!d.rows.length){ if(d.total!=null) $('detTbl').innerHTML='<div class="empty">没有符合条件的异常包裹</div>'; $('btnMore').style.display='none'; return; }
   const hrs=r=>{ const asc=r.i_asc||r.g_asc, ho=r.w_ho||r.i_ho; if(asc&&r.a_hours!=null) return r.a_hours<0?'早于交接':r.a_hours+'h'; if(ho&&r.a_since!=null) return `<span class="r-bad">未上网 ${r.a_since}h</span>`; return ''; };
   $('detTbl').innerHTML=`<table><thead><tr>${['打包日','仓库','服务商','异常','包裹单号','打包','交接','揽收','揽收用时','计划妥投','实际妥投','延迟'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>`+
     d.rows.map(r=>`<tr><td>${md(r.pack_date)}</td><td>${esc(whn(r.wh))}</td><td>${esc(r.carrier)}</td><td>${excTags(r).map(x=>`<span class="tag ${x[1]}">${esc(x[0])}</span>`).join('')}</td><td title="出库单 ${esc(r.so||'')} · ${esc(r.spb||'')} ${esc(r.spb_name||'')}"><b>${esc(r.pkg)}</b></td><td>${tm(r.w_pack||r.i_pack)}</td><td>${tm(r.w_ho||r.i_ho)}</td><td title="${r.g_asc?'GOFO 首扫 '+esc(tm(r.g_asc)):''}">${tm(r.i_asc||r.g_asc)}</td><td class="num">${hrs(r)}</td><td>${tm(r.i_plan)}</td><td>${tm(r.i_dlv||r.g_dlv)}</td><td class="num">${r.d_bucket==='late'?`<span class="${r.late_cd>=3?'r-bad':'r-warn'}">晚 ${r.late_cd} CD</span>`:r.d_bucket==='over'?`<span class="r-bad">已超 ${r.late_cd} CD 未妥投</span>`:''}</td></tr>`).join('')+'</tbody></table>';
   $('btnMore').style.display=d.rows.length<d.total?'':'none';
 }
 async function loadDetail(reset,_retry){
-  const d=S.det; if(reset){ d.rows=[]; d.off=0; }
+  const d=S.det, seq=(S._detSeq=(S._detSeq||0)+1);
+  if(reset){ d.rows=[]; d.off=0; d.total=null; renderDetail(); $('detCount').textContent='查询中…'; $('detTbl').innerHTML='<div class="empty">正在查询明细…</div>'; $('btnMore').style.display='none'; }
   try{
-    if(reset){ const {count,error}=await detQuery(true); if(error) throw error; d.total=count||0; }
-    const {data,error}=await detQuery(false).order('pack_date',{ascending:false}).order('wh').order('pkg').range(d.off,d.off+199);
-    if(error) throw error; d.rows=d.rows.concat(data||[]); d.off+=200;
+    const [cr,dr]=await Promise.all([reset?detQuery(true):Promise.resolve(null), detQuery(false).order('pack_date',{ascending:false}).order('wh').order('pkg').range(d.off,d.off+199)]);
+    if(seq!==S._detSeq) return;   // 期间又点了别的格子，丢掉旧结果
+    if(cr){ if(cr.error) throw cr.error; d.total=cr.count||0; }
+    if(dr.error) throw dr.error; d.rows=d.rows.concat(dr.data||[]); d.off+=200;
   }catch(e){
+    if(seq!==S._detSeq) return;
     if(!_retry){ setTimeout(()=>loadDetail(reset,true),3000); $('detTbl').innerHTML='<div class="empty">加载中…</div>'; return; }   // 每晚 21:00 数据更新时可能短暂超时，自动重试一次
     $('detTbl').innerHTML=`<div class="empty">加载失败：${esc(e.message||e.details||e.code||'数据正在更新，请稍后点「刷新」')}</div>`; return; }
   renderDetail();
