@@ -330,5 +330,80 @@ async function start(){
 start();
 
 </script>
+<script>/* 每个面板：下载图片 / PDF（按当前筛选，表格完整展开） */
+(function(){
+var LIB={h2c:'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',pdf:'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'};
+LIB.xlsx='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+var got={};
+function lib(u){return got[u]||(got[u]=new Promise(function(ok,no){var s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=function(){delete got[u];no(new Error('组件加载失败，请检查网络后重试'));};document.head.appendChild(s);}));}
+function md(d){return (d||'').slice(5).replace('-','');}
+function whName(){var o=$('fWh').selectedOptions[0];return o?o.textContent.trim():'';}
+function fname(sec){var t=sec.querySelector('.ph h2').textContent.trim();return ('USPS_Backlog_'+t+'_'+whName()+'_'+md(S.f.from)+'-'+md(S.f.to)).replace(/[^\w一-龥.-]+/g,'_');}
+async function snap(sec){
+  await lib(LIB.h2c);
+  var box=document.createElement('div');box.style.cssText='position:absolute;left:0;top:0;z-index:-1;background:#f5f5f6;padding:20px;display:inline-block';
+  var c=sec.cloneNode(true);c.style.margin='0';c.style.border='1px solid #e5e7eb';
+  c.querySelectorAll('.dl').forEach(function(x){x.remove();});
+  c.querySelectorAll('.tbl-wrap').forEach(function(w){w.style.maxHeight='none';w.style.overflow='visible';});
+  c.querySelectorAll('th,td').forEach(function(x){x.style.position='static';});
+  c.querySelectorAll('*').forEach(function(x){x.style.fontVariantNumeric='normal';x.style.fontFeatureSettings='normal';});
+  var meta=document.createElement('div');meta.style.cssText='font-size:12px;color:#6b7280;margin:-4px 0 10px';
+  meta.textContent=whName()+' · 目标ASCAN '+S.f.from+' ~ '+S.f.to+' · '+$('runInfo').textContent.replace(/\s+/g,' ').trim();
+  var ph=c.querySelector('.ph');ph.parentNode.insertBefore(meta,ph.nextSibling);
+  box.appendChild(c);document.body.appendChild(box);
+  var tw=0;c.querySelectorAll('table').forEach(function(t){tw=Math.max(tw,t.scrollWidth);});
+  c.style.width=Math.max(sec.offsetWidth,tw+44)+'px';
+  try{return await html2canvas(box,{scale:2,backgroundColor:'#f5f5f6',logging:false,windowWidth:Math.max(document.documentElement.clientWidth,tw+120)});}
+  finally{box.remove();}
+}
+function save(blob,name){var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1500);}
+var UST={P:'USPS 未收货',R:'已交接未受理',A:'USPS 已扫（ISC 未回传）'};
+async function xlsxOut(sec){
+  await lib(LIB.xlsx);
+  var wn=function(w){return (WHN[w]||w).split(' · ')[0];};
+  var ct=S.ct.filter(function(x){return inScope(x.wh);}).sort(function(a,b){return (b.open_now-b.usps_scanned)-(a.open_now-a.usps_scanned);});
+  var r1=ct.map(function(x){return {'发货容器':x.container,'仓库':wn(x.wh),'仓库代码':x.wh,'交接时间':(x.handover_at||'').slice(0,16),'容器总单数':x.total,'ISC 已揽收':x.isc_scanned,'ISC 未揽收':x.open_now,'USPS 未收货':x.usps_not_received,'已交接未受理':x.usps_pending,'USPS 已扫':x.usps_scanned,'涉及目标ASCAN':x.cohorts||''};});
+  var pk=await fetchAll('bl_open_pkg','pkg_no');
+  var lim=addDays(S.run.data_through,-3);
+  pk=pk.filter(function(x){return inScope(x.wh);}).sort(function(a,b){return (a.wh+a.target_ascan+(a.container||'')).localeCompare(b.wh+b.target_ascan+(b.container||''));});
+  var r2=pk.map(function(x){return {'包裹单号':x.pkg_no,'仓库':wn(x.wh),'仓库代码':x.wh,'发货容器':x.container||'','交接时间':x.handover_at||'','目标ASCAN':x.target_ascan,'超过3天':x.target_ascan<=lim?'是':'否','ISC prescan':x.prescan_at||'','客户':x.customer||'','USPS 官网状态':UST[x.usps_status]||x.usps_status||'','USPS 最新扫描':x.usps_time||'','USPS 最新事件':x.usps_event||''};});
+  var r3=[['USPS Backlog 明细导出'],['范围',whName()],['ISC',$('runInfo').textContent.replace(/\s+/g,' ').trim()],
+    ['容器汇总','目标ASCAN ≤ '+lim+' 且导出时仍未揽收的单，按发货容器汇总（同页面）'],
+    ['包裹明细','导出时 ISC 仍未揽收的全部 backlog 单（目标ASCAN ≤ '+S.run.data_through+'），含 USPS 官网逐单核查结果'],
+    ['USPS 状态','USPS 未收货 = 官网只有面单信息；已交接未受理 = Shipment Received, Acceptance Pending；USPS 已扫 = 官网已有实物扫描，ISC 尚未回传'],
+    ['导出时间',new Date().toLocaleString('zh-CN',{timeZone:'America/Los_Angeles'})+' PT']];
+  var wb=XLSX.utils.book_new();
+  function add(rows,name,w){var ws=Array.isArray(rows[0])?XLSX.utils.aoa_to_sheet(rows):XLSX.utils.json_to_sheet(rows);ws['!cols']=w.map(function(x){return {wch:x};});XLSX.utils.book_append_sheet(wb,ws,name);}
+  add(r1.length?r1:[{'发货容器':'无'}],'容器汇总(超3天)',[16,7,13,17,10,10,10,11,12,10,22]);
+  add(r2.length?r2:[{'包裹单号':'无'}],'未清包裹明细',[34,7,13,15,17,12,8,17,28,22,14,14]);
+  add(r3,'说明',[12,100]);
+  XLSX.writeFile(wb,'USPS_Backlog_未清明细_'+whName().replace(/[^\w\u4e00-\u9fa5-]+/g,'_')+'_'+md(S.run.data_through)+'.xlsx');
+}
+async function run(btn,kind){
+  if(!S.run||btn.disabled)return;var sec=btn.closest('section'),txt=btn.textContent;btn.disabled=true;btn.textContent='生成中…';
+  try{
+    if(kind==='xlsx'){await xlsxOut(sec);return;}
+    var cv=await snap(sec),name=fname(sec);
+    if(kind==='png'){cv.toBlob(function(b){save(b,name+'.png');},'image/png');}
+    else{
+      await lib(LIB.pdf);var w=cv.width/2,h=cv.height/2,J=window.jspdf.jsPDF;
+      var doc=new J({orientation:w>h?'l':'p',unit:'px',format:[w,h],hotfixes:['px_scaling'],compress:true});
+      doc.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',0,0,w,h);save(doc.output('blob'),name+'.pdf');
+    }
+  }catch(e){alert('下载失败：'+(e&&e.message||e));}
+  finally{btn.disabled=false;btn.textContent=txt;}
+}
+document.querySelectorAll('section.card.panel').forEach(function(sec){
+  var ph=sec.querySelector('.ph'),h2=ph&&ph.querySelector('h2');if(!h2)return;
+  var head=document.createElement('div');head.style.cssText='display:flex;align-items:center;gap:10px';
+  h2.parentNode.insertBefore(head,h2);head.appendChild(h2);
+  var dl=document.createElement('div');dl.className='dl';dl.style.cssText='display:flex;gap:6px';
+  dl.innerHTML='<button class="btn sm" data-k="png" title="下载此表为图片">⬇ 图片</button><button class="btn sm" data-k="pdf" title="下载此表为 PDF">⬇ PDF</button>';
+  if(sec.querySelector('#ctTbl'))dl.insertAdjacentHTML('beforeend','<button class="btn sm" data-k="xlsx" title="下载容器汇总 + 全部未清包裹明细">⬇ Excel 明细</button>');
+  dl.onclick=function(e){var b=e.target.closest('button');if(b)run(b,b.dataset.k);};
+  head.appendChild(dl);
+});
+})();
+</script>
 </body>
 </html>
