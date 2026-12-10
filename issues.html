@@ -67,7 +67,7 @@ textarea{width:100%;min-height:64px;resize:vertical}
 </head>
 <body>
 <div id="loginView" class="card login" style="display:none;text-align:center">
-  <nav class="nav" style="margin:0 auto 14px;font-size:13px"><a href="index.html">提货看板</a><a href="daily.html">日均预测</a><a href="scan.html">揽收妥投达成</a><a href="issues.html" class="on">异常待办</a></nav>
+  <nav class="nav" style="margin:0 auto 14px;font-size:13px"><a href="index.html">提货看板</a><a href="daily.html">日均预测</a><a href="scan.html">揽收妥投达成</a><a href="issues.html" class="on">异常待办</a><a href="backlog.html" class="navBl" style="display:none">USPS Backlog</a></nav>
   <div style="font-size:36px;line-height:1">🔒</div>
   <h2 style="margin:10px 0 4px">请登录</h2><div class="sub">「异常待办」仅运配组和已授权账号可用</div>
   <form id="loginForm"><input id="email" type="email" placeholder="邮箱" required><input id="pwd" type="password" placeholder="密码" required>
@@ -76,7 +76,7 @@ textarea{width:100%;min-height:64px;resize:vertical}
 </div>
 
 <div id="app" class="wrap" style="display:none">
-  <nav class="nav"><a href="index.html">提货看板</a><a href="daily.html">日均预测</a><a href="scan.html">揽收妥投达成</a><a href="issues.html" class="on">异常待办</a></nav>
+  <nav class="nav"><a href="index.html">提货看板</a><a href="daily.html">日均预测</a><a href="scan.html">揽收妥投达成</a><a href="issues.html" class="on">异常待办</a><a href="backlog.html" class="navBl" style="display:none">USPS Backlog</a></nav>
   <header class="top">
     <div><h1>异常待办<small id="me"></small></h1><div class="sub">填报页 / 管理员 / 有账号的人报备的异常，自动按服务商指派；跟进中可记进展，已解决需填写解决方式。大看板只显示状态和负责人。</div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn red" id="btnNew">＋ 报备异常</button><button class="btn" id="btnReload">刷新</button><button class="btn" id="btnLogout">退出</button></div>
@@ -233,5 +233,6 @@ $('loginForm').onsubmit=async e=>{e.preventDefault(); const {error}=await sb.aut
 $('btnLogout').onclick=async()=>{await sb.auth.signOut(); location.reload();};
 start();
 </script>
+<script>/* USPS Backlog 导航：仅管理员显示 */(async()=>{try{if(typeof sb==='undefined'||!sb)return;const {data:{session}}=await sb.auth.getSession();if(!session)return;const r=await sb.rpc('is_admin');if(r&&r.data)document.querySelectorAll('.navBl').forEach(a=>a.style.display='');}catch(e){}})();</script>
 </body>
 </html>
