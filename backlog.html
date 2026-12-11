@@ -366,7 +366,7 @@ async function xlsxOut(sec){
   var pk=await fetchAll('bl_open_pkg','pkg_no');
   var lim=addDays(S.run.data_through,-3);
   pk=pk.filter(function(x){return inScope(x.wh);}).sort(function(a,b){return (a.wh+a.target_ascan+(a.container||'')).localeCompare(b.wh+b.target_ascan+(b.container||''));});
-  var r2=pk.map(function(x){return {'包裹单号':x.pkg_no,'仓库':wn(x.wh),'仓库代码':x.wh,'发货容器':x.container||'','交接时间':x.handover_at||'','目标ASCAN':x.target_ascan,'超过3天':x.target_ascan<=lim?'是':'否','ISC prescan':x.prescan_at||'','客户':x.customer||'','USPS 官网状态':UST[x.usps_status]||x.usps_status||'','USPS 最新扫描':x.usps_time||'','USPS 最新事件':x.usps_event||''};});
+  var r2=pk.map(function(x){return {'包裹单号':x.pkg_no,'仓库':wn(x.wh),'仓库代码':x.wh,'发货容器':x.container||'','交接时间':x.handover_at||'','目标ASCAN':x.target_ascan,'超过3天':x.target_ascan<=lim?'是':'否','ISC prescan':x.prescan_at||'','客户':x.customer||'','USPS 官网状态':UST[x.usps_status]||x.usps_status||'','USPS 首次实物扫描':x.usps_time||'','USPS 最新事件':x.usps_event||''};});
   var r3=[['USPS Backlog 明细导出'],['范围',whName()],['ISC',$('runInfo').textContent.replace(/\s+/g,' ').trim()],
     ['容器汇总','目标ASCAN ≤ '+lim+' 且导出时仍未揽收的单，按发货容器汇总（同页面）'],
     ['包裹明细','导出时 ISC 仍未揽收的全部 backlog 单（目标ASCAN ≤ '+S.run.data_through+'），含 USPS 官网逐单核查结果'],
@@ -404,6 +404,335 @@ document.querySelectorAll('section.card.panel').forEach(function(sec){
   head.appendChild(dl);
 });
 })();
+</script>
+<script>/* USPS Backlog 计算核心 + 管理员数据更新 */
+/* USPS Backlog：由 ISC 明细计算看板各表（与 compute.py 同口径）
+   rows: [{pkg, wh, t, at, ok, ho, ct, pre, cust}]
+     pkg 包裹单号, wh 仓库代码, t 目标ASCAN日期(YYYY-MM-DD), at 揽收时间, ok 揽收是否及时('是'/'否'/...),
+     ho 交接时间, ct 发货容器号, pre prescan时间, cust 客户名称
+   usps: Map(pkg -> {s:'P'|'R'|'A'|'N', time, ev}) */
+var BLCORE = (function () {
+  var FAR = '2099-12-31';
+  function addDays(d, n) { var x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+  function dayList(a, b) { var r = []; for (var d = a; d <= b; d = addDays(d, 1)) r.push(d); return r; }
+  function inc(m, k, v) { m.set(k, (m.get(k) || 0) + (v == null ? 1 : v)); }
+
+  function base(rowsIn, through) {
+    var seen = new Set(), d = [];
+    for (var i = 0; i < rowsIn.length; i++) {
+      var r = rowsIn[i]; if (!r.pkg || seen.has(r.pkg)) continue; seen.add(r.pkg);
+      d.push({ pkg: r.pkg, wh: r.wh, t: (r.t || '').slice(0, 10), at: r.at || '', ok: r.ok || '', ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
+        ad: (r.at || '').slice(0, 10), hd: (r.ho || '').slice(0, 10) });
+    }
+    var due = d.filter(function (x) { return x.t && x.t <= through; });
+    var late = due.filter(function (x) { return x.ok === '否'; });
+    var t0 = due.reduce(function (m, x) { return x.t < m ? x.t : m; }, through);
+    var days = dayList(t0, through);
+    var open = late.filter(function (x) { return !x.at; });
+    return { d: d, due: due, late: late, days: days, open: open, through: through };
+  }
+
+  function tables(B, usps) {
+    var d = B.d, due = B.due, late = B.late, days = B.days, through = B.through;
+    usps = usps || new Map();
+    // bl_matrix
+    var lg = new Map();
+    late.forEach(function (x) { var k = x.wh + '|' + x.t; if (!lg.has(k)) lg.set(k, []); lg.get(k).push(x.ad || FAR); });
+    var matrix = [], tb = new Map();
+    lg.forEach(function (clr, k) {
+      var p = k.split('|'), w = p[0], c = p[1];
+      days.forEach(function (o) {
+        if (o < c) return;
+        var n = 0; for (var i = 0; i < clr.length; i++) if (clr[i] > o) n++;
+        if (n > 0) { matrix.push({ wh: w, cohort: c, obs: o, remaining: n }); inc(tb, w + '|' + o, n); }
+      });
+    });
+    // bl_daily
+    var tq = new Map(), ot = new Map(), nb = new Map(), ob = new Map();
+    due.forEach(function (x) { var k = x.wh + '|' + x.t; inc(tq, k); if (x.ok === '是') inc(ot, k); if (x.ok === '否') inc(nb, k); });
+    d.forEach(function (x) { if (x.hd && x.hd <= through) inc(ob, x.wh + '|' + x.hd); });
+    var keys = new Set([].concat(Array.from(tq.keys()), Array.from(tb.keys()), Array.from(ob.keys())));
+    var daily = [];
+    keys.forEach(function (k) {
+      var p = k.split('|'); if (p[1] < days[0] || p[1] > through) return;
+      daily.push({ wh: p[0], d: p[1], target_qty: tq.get(k) || 0, ontime_qty: ot.get(k) || 0, new_backlog: nb.get(k) || 0, total_backlog: tb.get(k) || 0, outbound_qty: ob.get(k) || 0 });
+    });
+    // USPS 状态
+    function us(x) { return usps.get(x.pkg) || null; }
+    // bl_cohort
+    var on = new Map();
+    B.open.forEach(function (x) {
+      var k = x.wh + '|' + x.t; var o = on.get(k) || { n: 0, A: 0, P: 0, R: 0 }; o.n++;
+      var u = us(x); if (u) { if (u.s === 'A') o.A++; else if (u.s === 'P') o.P++; else if (u.s === 'R') o.R++; }
+      on.set(k, o);
+    });
+    var cohort = [];
+    tq.forEach(function (n, k) {
+      var b = nb.get(k) || 0; if (!b) return; var p = k.split('|'), o = on.get(k) || { n: 0, A: 0, P: 0, R: 0 };
+      cohort.push({ wh: p[0], cohort: p[1], target_qty: n, new_backlog: b, open_now: o.n, usps_scanned: o.A, usps_not_received: o.P, usps_pending: o.R });
+    });
+    // bl_shift
+    var sh = new Map();
+    d.forEach(function (x) { if (x.hd && x.hd <= through && x.hd >= days[0] && x.t) inc(sh, x.wh + '|' + x.hd + '|' + x.t); });
+    var shift = []; sh.forEach(function (q, k) { var p = k.split('|'); shift.push({ wh: p[0], handover: p[1], target: p[2], qty: q }); });
+    // bl_container：超过 3 天未清，按 仓 + 容器
+    var cut = addDays(through, -3), og = new Map();
+    B.open.forEach(function (x) { if (x.t <= cut && x.ct) { var k = x.wh + '|' + x.ct; if (!og.has(k)) og.set(k, []); og.get(k).push(x); } });
+    var all = new Map();
+    d.forEach(function (x) { if (!x.ct) return; var k = x.wh + '|' + x.ct; if (og.has(k)) { if (!all.has(k)) all.set(k, []); all.get(k).push(x); } });
+    var container = [];
+    og.forEach(function (g, k) {
+      var a = all.get(k), p = k.split('|'), hmin = '';
+      a.forEach(function (x) { if (x.ho && (!hmin || x.ho < hmin)) hmin = x.ho; });
+      var c = { container: p[1], wh: p[0], handover_at: hmin, total: a.length, isc_scanned: a.filter(function (x) { return x.at; }).length, open_now: g.length, usps_not_received: 0, usps_pending: 0, usps_scanned: 0 };
+      g.forEach(function (x) { var u = us(x); if (u) { if (u.s === 'P') c.usps_not_received++; else if (u.s === 'R') c.usps_pending++; else if (u.s === 'A') c.usps_scanned++; } });
+      c.cohorts = Array.from(new Set(g.map(function (x) { return x.t.slice(5).replace('-', '/'); }))).sort().join('、');
+      container.push(c);
+    });
+    // bl_open_pkg：导出时 ISC 仍未揽收的全部 backlog 单
+    var open_pkg = B.open.map(function (x) {
+      var u = us(x) || {};
+      return { pkg_no: x.pkg, wh: x.wh, container: x.ct || null, handover_at: x.ho ? x.ho.slice(0, 16) : null, target_ascan: x.t, prescan_at: x.pre ? x.pre.slice(0, 16) : null,
+        customer: x.cust || null, usps_status: u.s || null, usps_time: u.time || null, usps_event: u.ev || null };
+    });
+    return { daily: daily, matrix: matrix, cohort: cohort, shift: shift, container: container, open_pkg: open_pkg };
+  }
+
+  // ISC 目标ASCAN 口径：大仓 11/26（感恩节）有目标单 → 不顺延，否则顺延
+  function iscVersion(B) {
+    var n = B.d.filter(function (x) { return x.wh === 'EWR-LG-1-US' && x.t === '2026-11-26'; }).length;
+    return n > 0 ? '不顺延' : '顺延';
+  }
+  return { base: base, tables: tables, iscVersion: iscVersion, addDays: addDays };
+})();
+if (typeof module !== 'undefined') module.exports = BLCORE;
+
+/* 管理员：数据更新（ISC 拉数 → USPS 官网核查 → 写入看板）
+   流程：点「开始更新」打开一个工作窗口（ISC）→ 在工作窗口里注入一行握手脚本 → 本页把拉数脚本发过去 →
+   ISC 数据回传本页计算 → 工作窗口转到 USPS 官网 → 再注入握手脚本 → 本页把核查脚本和单号发过去 → 结果回传 → 写库。
+   握手脚本（在工作窗口执行）：BL_HELLO */
+var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: {} };
+(function () {
+  var ORIGIN = 'https://jdl-pickuppal.pages.dev';
+  var ISC_URL = 'https://isc.jd.com/intl-supply-chain/detail/tail-delivery-timeliness';
+  var USPS_URL = 'https://tools.usps.com/go/TrackConfirmAction';
+  var WHS = ['EWR-LG-1-US','EWR-SM-2-US','EWR-SM-3-US','EWR-LG-5-US','ATL-SM-2-US','ONT-SM-2-US','LAX-LG-1-US','ONT-LG-4-US','ONT-LG-5-US','LAS-CS-1-US','HOU-SM-1-US'];
+  var START = '2026-11-16';
+  window.BL_HELLO = "addEventListener('message',function(e){if(e.origin==='" + ORIGIN + "'&&e.data&&e.data.type==='bl_code'){window.__blp=e.data.params;(0,eval)(e.data.code)}});opener.postMessage({type:'bl_hello'},'" + ORIGIN + "');'hello sent'";
+
+  // ---------- 在 ISC 页面执行：按天拉明细（并发 4，每页 1000，按包裹单号排序保证分页稳定） ----------
+  var ISC_CODE = '(' + function () {
+    var P = window.__blp;
+    function post(m) { if (window.__blpost) window.__blpost(m); else opener.postMessage(m, P.o); }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    async function q(day, page) {
+      var body = { start_date: day, end_date: day, date_field: '目标ASCAN日期', filters: { '仓库代码': P.whs, '业务分类': ['消费者仓配'], 'SPB编码': ['SPB351968', 'SPB172272'] },
+        exclude_filters: {}, page: page, page_size: 1000, sort_field: '包裹单号', sort_order: 'asc' };
+      for (var i = 0; ; i++) {
+        try {
+          var r = await fetch('/api/tail-delivery-timeliness/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          var txt = await r.text(), j;
+          try { j = JSON.parse(txt); } catch (e) { throw new Error('ISC 返回的不是数据（可能需要重新登录 ISC）'); }
+          if (j.code !== 200 || !j.data) throw new Error('ISC 返回 code ' + j.code + (j.message ? '：' + j.message : ''));
+          return j.data;
+        } catch (e) { if (i >= 3) throw e; await sleep(3000 * (i + 1)); }
+      }
+    }
+    function pick(x) { return [x['包裹单号'], x['仓库代码'], x['目标ASCAN日期'], x['揽收时间'] || '', x['揽收是否及时'] || '', x['交接时间'] || '', x['发货容器号'] || '', x['prescan时间'] || '', x['客户名称'] || '']; }
+    (async function () {
+      try {
+        var days = [], d = new Date(P.start + 'T12:00:00Z'), e = new Date(P.end + 'T12:00:00Z');
+        for (; d <= e; d.setUTCDate(d.getUTCDate() + 1)) days.push(d.toISOString().slice(0, 10));
+        // 先拿每天第 1 页（得到总数），其余页放进同一个队列并发拉取
+        var retried = {}, left = {}, byDay = {}, total = {}, queue = days.map(function (d) { return [d, 1]; }), done = 0, fin = 0, rows = [];
+        var stop = false;
+        async function worker() {
+          while (!stop && fin < days.length) {
+            if (!queue.length) { await sleep(300); continue; }
+            var job = queue.shift(), day = job[0], pg = job[1];
+            var r = await q(day, pg);
+            if (pg === 1) {
+              total[day] = r.total; byDay[day] = []; left[day] = Math.max(1, Math.ceil(r.total / 1000));
+              for (var p = 2; p <= left[day]; p++) queue.push([day, p]);
+            }
+            byDay[day] = byDay[day].concat(r.result.map(pick));
+            if (--left[day] === 0) {
+              var seen = new Set(), dd = byDay[day].filter(function (x) { if (seen.has(x[0])) return false; seen.add(x[0]); return true; });
+              var uniq = dd.length;
+              if (uniq !== total[day]) {
+                // 今天及以后的目标日还在不断进单，条数会变；已到期的日子重拉一次，仍差很少就接受
+                if (day <= P.through && !retried[day]) { retried[day] = 1; byDay[day] = []; total[day] = 0; queue.push([day, 1]); continue; }
+                if (day <= P.through && Math.abs(uniq - total[day]) > Math.max(3, total[day] * 0.002)) throw new Error(day + ' 条数对不上：ISC ' + total[day] + '，拉到 ' + uniq);
+                if (day <= P.through) post({ type: 'bl_progress', msg: 'ISC ' + day + '：拉取期间数据有变动（' + total[day] + ' → ' + uniq + '），按实际拉到的计' });
+              }
+              rows = rows.concat(dd); fin++;
+              post({ type: 'bl_progress', msg: 'ISC ' + day + '：' + total[day] + ' 单（' + fin + '/' + days.length + ' 天）' });
+            }
+          }
+        }
+        try { await Promise.all([worker(), worker(), worker(), worker(), worker()]); } catch (e) { stop = true; throw e; }
+        if (fin !== days.length) throw new Error('ISC 有 ' + (days.length - fin) + ' 天没拉完');
+        for (var i = 0; i < rows.length; i += 20000) post({ type: 'bl_isc_rows', rows: rows.slice(i, i + 20000) });
+        post({ type: 'bl_isc_done', n: rows.length, days: days.length });
+      } catch (err) { post({ type: 'bl_error', where: 'ISC', msg: String(err && err.message || err) }); }
+    })();
+  } + ')();';
+
+  // ---------- 在 USPS 官网执行：同源 iframe 逐批打开查询页，读取每单状态 ----------
+  var USPS_CODE = '(' + function () {
+    var P = window.__blp;
+    function post(m) { opener.postMessage(m, P.o); }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    var MON = { January: 1, February: 2, March: 3, April: 4, May: 5, June: 6, July: 7, August: 8, September: 9, October: 10, November: 11, December: 12 };
+    function t(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
+    function fdate(s) { // "December 10, 2026, 10:05 am" → "12/10 10:05"
+      var m = s.match(/([A-Z][a-z]+) (\d+), \d{4},? (\d+):(\d+) ?(am|pm|AM|PM)?/);
+      if (!m) return s;
+      var h = +m[3]; var ap = (m[5] || '').toLowerCase(); if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0;
+      return (MON[m[1]] || m[1]) + '/' + m[2] + ' ' + h + ':' + m[4];
+    }
+    function ab(s) { return /Delivered/.test(s) ? 'DLV' : /Out for/.test(s) ? 'OFD' : /Departed/.test(s) ? 'DEP' : /Arrived/.test(s) ? 'ARR' : /Accepted/.test(s) ? 'ACC' : /Processing|Processed/.test(s) ? 'PRC' : /In Transit/.test(s) ? 'TRN' : /Alert|Exception|Return|Undeliverable|Refused|Notice/.test(s) ? 'ALT' : s.slice(0, 12); }
+    function extract(doc) {
+      var out = {};
+      Array.prototype.forEach.call(doc.querySelectorAll('.product_summary'), function (ps) {
+        var box = ps.closest('.track-bar-container') || ps.parentElement.parentElement;
+        var tn = t(ps.querySelector('.tracking-number') && ps.querySelector('.tracking-number').textContent).replace(/\D/g, '');
+        var st = Array.prototype.map.call(box.querySelectorAll('.tb-step'), function (s) {
+          var a = s.querySelector('.tb-status-detail'), b = s.querySelector('.tb-status'), c = s.querySelector('.tb-date');
+          return [t(a && a.textContent) || t(b && b.textContent), fdate(t(c && c.textContent))];
+        }).filter(function (x) { return x[1]; });
+        var real = st.filter(function (x) { return !/Pre-Shipment|Shipment Received|Label/.test(x[0]); });
+        var rc = st.filter(function (x) { return /Shipment Received/.test(x[0]); })[0];
+        var r;
+        if (!real.length) r = rc ? ['R', rc[1], 'Shipment Received'] : [st.length ? 'P' : 'N', '', ''];
+        else r = ['A', real[real.length - 1][1], ab(st[0][0])];
+        if (tn) out[tn.slice(-10)] = r;
+      });
+      return out;
+    }
+    async function batch(list) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        var f = document.createElement('iframe');
+        f.style.cssText = 'position:fixed;left:-6000px;top:0;width:1200px;height:900px';
+        f.src = '/go/TrackConfirmAction?tLabels=' + list.join(',');
+        document.body.appendChild(f);
+        var res = {}, n = 0;
+        for (var w = 0; w < 40; w++) {
+          await sleep(1000);
+          try { var doc = f.contentDocument; if (doc) { res = extract(doc); n = Object.keys(res).length; } } catch (e) {}
+          if (n >= list.length && w >= 3) break;
+        }
+        f.remove();
+        if (n >= list.length * 0.9) return res;
+      }
+      return res;
+    }
+    (async function () {
+      try {
+        var nums = P.nums, size = 35, chunks = [];
+        for (var i = 0; i < nums.length; i += size) chunks.push(nums.slice(i, i + size));
+        var k = 0, done = 0;
+        async function worker() {
+          while (k < chunks.length) {
+            var c = chunks[k++], r = await batch(c), out = [];
+            c.forEach(function (num) { var x = r[num.slice(-10)]; out.push([num, x ? x[0] : 'X', x ? x[1] : '', x ? x[2] : '']); });
+            done++;
+            post({ type: 'bl_usps_res', res: out, msg: 'USPS 官网 ' + done + '/' + chunks.length + ' 批' });
+          }
+        }
+        await Promise.all([worker(), worker()]);
+        post({ type: 'bl_usps_done' });
+      } catch (err) { post({ type: 'bl_error', where: 'USPS', msg: String(err && err.message || err) }); }
+    })();
+  } + ')();';
+
+  window.BL_ISC_CODE = ISC_CODE; window.BL_USPS_CODE = USPS_CODE;
+  function todayPT() { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
+  function log(m) { var s = new Date().toLocaleTimeString('zh-CN', { timeZone: 'America/Los_Angeles', hour12: false }) + '  ' + m; BLU.log.push(s); var el = $('updLog'); if (el) { el.textContent = BLU.log.slice(-200).join('\n'); el.scrollTop = el.scrollHeight; } }
+  function setStage(s) { BLU.stage = s; var el = $('updStage'); if (el) el.textContent = s; }
+  function fail(m) { BLU.error = m; BLU.done = true; setStage('失败'); log('✗ ' + m); $('btnUpdGo').disabled = false; }
+
+  var W = null, rows = [], usps = new Map(), base = null, exportedAt = null, nums = [], byNum = new Map(), expect = 0;
+
+  window.addEventListener('message', function (e) {
+    if (!e.data || !e.data.type || String(e.data.type).indexOf('bl_') !== 0) return;
+    if (e.origin !== 'https://isc.jd.com' && e.origin !== 'https://tools.usps.com') return;
+    if (!W || e.source !== W) return;
+    var m = e.data;
+    if (m.type === 'bl_hello') {
+      if (e.origin === 'https://isc.jd.com' && BLU.stage === '等待 ISC 页面') {
+        setStage('ISC 拉数中'); log('ISC 页面已连接，开始按天拉取 ' + START + ' ~ ' + BLCORE.addDays(todayPT(), 5));
+        exportedAt = new Date().toISOString();
+        W.postMessage({ type: 'bl_code', code: ISC_CODE, params: { o: ORIGIN, whs: WHS, start: START, end: BLCORE.addDays(todayPT(), 5), through: BLCORE.addDays(todayPT(), -1) } }, 'https://isc.jd.com');
+      } else if (e.origin === 'https://tools.usps.com' && BLU.stage === '等待 USPS 页面') {
+        setStage('USPS 核查中'); log('USPS 官网已连接，核查 ' + nums.length + ' 单');
+        W.postMessage({ type: 'bl_code', code: USPS_CODE, params: { o: ORIGIN, nums: nums } }, 'https://tools.usps.com');
+      }
+    } else if (m.type === 'bl_progress') { log(m.msg); }
+    else if (m.type === 'bl_isc_rows') { rows = rows.concat(m.rows); }
+    else if (m.type === 'bl_isc_done') {
+      if (rows.length !== m.n) return fail('ISC 数据传输不完整：' + rows.length + '/' + m.n);
+      var through = BLCORE.addDays(todayPT(), -1);
+      var objs = rows.map(function (r) { return { pkg: r[0], wh: r[1], t: r[2], at: r[3], ok: r[4], ho: r[5], ct: r[6], pre: r[7], cust: r[8] }; });
+      base = BLCORE.base(objs, through);
+      BLU.counts = { rows: base.d.length, due: base.due.length, late: base.late.length, open: base.open.length };
+      log('ISC 完成：' + base.d.length + ' 单；到期 ' + base.due.length + '，backlog ' + base.late.length + '，仍未揽收 ' + base.open.length);
+      nums = []; byNum = new Map();
+      base.open.forEach(function (x) { var n = x.pkg.replace(/\D/g, '').slice(-22); nums.push(n); byNum.set(n, x.pkg); });
+      expect = nums.length;
+      if (!nums.length) return finish();
+      setStage('等待 USPS 页面'); log('转到 USPS 官网…');
+      W.location.href = USPS_URL;
+    }
+    else if (m.type === 'bl_usps_res') {
+      m.res.forEach(function (r) { var p = byNum.get(r[0]); if (p) usps.set(p, { s: r[1] === 'X' ? null : r[1], time: r[2] || null, ev: r[3] || null }); });
+      log(m.msg);
+    }
+    else if (m.type === 'bl_usps_done') { finish(); }
+    else if (m.type === 'bl_error') { fail(m.where + '：' + m.msg); }
+  });
+
+  async function finish() {
+    try {
+      setStage('写入中');
+      var miss = 0; usps.forEach(function (v) { if (!v.s) miss++; });
+      var cnt = { A: 0, P: 0, R: 0 }; usps.forEach(function (v) { if (cnt[v.s] != null) cnt[v.s]++; });
+      log('USPS 核查完成：已扫 ' + cnt.A + '，未收货 ' + cnt.P + '，已交接未受理 ' + cnt.R + (miss ? '，未查到 ' + miss : ''));
+      var tb = BLCORE.tables(base, usps);
+      var ver = BLCORE.iscVersion(base);
+      var payload = { run: { exported_at: exportedAt, data_through: base.through, isc_version: ver, usps_checked_at: new Date().toISOString(), note: '看板自动更新（ISC 接口 + USPS 官网）' },
+        daily: tb.daily, matrix: tb.matrix, cohort: tb.cohort, shift: tb.shift, container: tb.container, open_pkg: tb.open_pkg };
+      var r = await sb.rpc('bl_import', { p: payload });
+      if (r.error) throw new Error('写库失败：' + r.error.message);
+      BLU.counts.usps = cnt; BLU.counts.written = r.data;
+      log('✓ 已写入：' + JSON.stringify(r.data));
+      try { W && W.close(); } catch (e) {}
+      BLU.done = true; setStage('完成'); $('btnUpdGo').disabled = false;
+      await load();
+    } catch (e) { fail(String(e && e.message || e)); }
+  }
+
+  function start() {
+    BLU = window.BLU = { stage: '等待 ISC 页面', log: [], error: null, done: false, t0: new Date().toISOString(), counts: {} };
+    rows = []; usps = new Map(); base = null; nums = []; byNum = new Map();
+    $('updLog').textContent = ''; setStage('等待 ISC 页面'); $('btnUpdGo').disabled = true;
+    W = window.open(ISC_URL, 'bl_worker');
+    if (!W) return fail('浏览器拦截了弹出窗口，请允许本站弹出窗口后重试');
+    log('已打开 ISC 工作窗口。等待连接（需要在工作窗口执行握手脚本 BL_HELLO）…');
+  }
+
+  // UI
+  var hdr = document.querySelector('header.top > div:last-child');
+  var b = document.createElement('button'); b.className = 'btn'; b.id = 'btnUpd'; b.textContent = '更新数据'; hdr.insertBefore(b, $('btnReload'));
+  var sec = document.createElement('section'); sec.className = 'card panel'; sec.id = 'updPanel'; sec.style.display = 'none';
+  sec.innerHTML = '<div class="ph"><h2>数据更新 <span class="hint">（管理员）</span></h2><span class="hint">从 ISC 拉最新明细 → USPS 官网逐单核查全部未揽收单 → 写入看板。约 10–20 分钟，期间不要关闭本页和弹出的工作窗口。</span></div>' +
+    '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><button class="btn" id="btnUpdGo" style="background:var(--ink);color:#fff">开始更新</button><span>状态：<b id="updStage">未开始</b></span></div>' +
+    '<pre id="updLog" style="max-height:260px;overflow:auto;background:#f7f7f8;border-radius:8px;padding:10px;font-size:12px;white-space:pre-wrap;margin:0"></pre>';
+  $('banner').parentNode.insertBefore(sec, $('banner'));
+  b.onclick = function () { sec.style.display = sec.style.display === 'none' ? '' : 'none'; };
+  $('btnUpdGo').onclick = start;
+})();
+
 </script>
 </body>
 </html>
