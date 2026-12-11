@@ -619,7 +619,7 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
         var res = {}, n = 0;
         for (var w = 0; w < 40; w++) {
           await sleep(1000);
-          try { var doc = f.contentDocument; if (doc) { res = extract(doc); n = Object.keys(res).length; } } catch (e) {}
+          try { var doc = f.contentDocument; if (doc) { if (/Access Denied/.test(doc.title)) { f.remove(); throw new Error('USPS_BLOCKED'); } res = extract(doc); n = Object.keys(res).length; } } catch (e) { if (e && e.message === 'USPS_BLOCKED') throw e; }
           if (n >= list.length && w >= 3) break;
         }
         f.remove();
@@ -638,11 +638,13 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
             c.forEach(function (num) { var x = r[num.slice(-10)]; out.push([num, x ? x[0] : 'X', x ? x[1] : '', x ? x[2] : '']); });
             done++;
             post({ type: 'bl_usps_res', res: out, msg: 'USPS 官网 ' + done + '/' + chunks.length + ' 批' });
+            await sleep(4000); // 放慢，避免被 USPS 官网限流
           }
         }
-        await Promise.all([worker(), worker()]);
+        if (/Access Denied/.test(document.title)) throw new Error('USPS_BLOCKED');
+        await worker();
         post({ type: 'bl_usps_done' });
-      } catch (err) { post({ type: 'bl_error', where: 'USPS', msg: String(err && err.message || err) }); }
+      } catch (err) { post({ type: 'bl_error', where: 'USPS', msg: err && err.message === 'USPS_BLOCKED' ? 'USPS 官网拒绝访问（Access Denied，访问太频繁被临时限制）' : String(err && err.message || err) }); }
     })();
   } + ')();';
 
@@ -689,10 +691,16 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
       log(m.msg);
     }
     else if (m.type === 'bl_usps_done') { finish(); }
-    else if (m.type === 'bl_error') { fail(m.where + '：' + m.msg); }
+    else if (m.type === 'bl_error') {
+      if (m.where === 'USPS' && base) { log('⚠ ' + m.msg + '；已核查 ' + usps.size + '/' + nums.length + ' 单，其余不核查，先写入 ISC 数据'); finish('USPS 官网未完成核查：' + m.msg); }
+      else fail(m.where + '：' + m.msg);
+    }
   });
 
-  async function finish() {
+  // 工作窗口打不开 USPS 官网时，可以在本页执行 BL_finishNoUsps() 跳过核查直接写入
+  window.BL_finishNoUsps = function () { if (base && !BLU.done) finish('USPS 官网未核查（手动跳过）'); return BLU.stage; };
+  async function finish(warn) {
+    if (BLU.stage === '写入中' || BLU.done) return;
     try {
       setStage('写入中');
       var miss = 0; usps.forEach(function (v) { if (!v.s) miss++; });
@@ -700,14 +708,15 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
       log('USPS 核查完成：已扫 ' + cnt.A + '，未收货 ' + cnt.P + '，已交接未受理 ' + cnt.R + (miss ? '，未查到 ' + miss : ''));
       var tb = BLCORE.tables(base, usps);
       var ver = BLCORE.iscVersion(base);
-      var payload = { run: { exported_at: exportedAt, data_through: base.through, isc_version: ver, usps_checked_at: new Date().toISOString(), note: '看板自动更新（ISC 接口 + USPS 官网）' },
+      var payload = { run: { exported_at: exportedAt, data_through: base.through, isc_version: ver, usps_checked_at: usps.size ? new Date().toISOString() : null,
+        note: '看板自动更新（ISC 接口 + USPS 官网）' + (warn ? '；' + warn + '（官网核查 ' + usps.size + '/' + nums.length + '）' : '') },
         daily: tb.daily, matrix: tb.matrix, cohort: tb.cohort, shift: tb.shift, container: tb.container, open_pkg: tb.open_pkg };
       var r = await sb.rpc('bl_import', { p: payload });
       if (r.error) throw new Error('写库失败：' + r.error.message);
       BLU.counts.usps = cnt; BLU.counts.written = r.data;
       log('✓ 已写入：' + JSON.stringify(r.data));
       try { W && W.close(); } catch (e) {}
-      BLU.done = true; setStage('完成'); $('btnUpdGo').disabled = false;
+      BLU.warn = warn || null; BLU.done = true; setStage(warn ? '完成（USPS 未全部核查）' : '完成'); $('btnUpdGo').disabled = false;
       await load();
     } catch (e) { fail(String(e && e.message || e)); }
   }
