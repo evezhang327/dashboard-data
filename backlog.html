@@ -652,9 +652,9 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
   function todayPT() { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
   function log(m) { var s = new Date().toLocaleTimeString('zh-CN', { timeZone: 'America/Los_Angeles', hour12: false }) + '  ' + m; BLU.log.push(s); var el = $('updLog'); if (el) { el.textContent = BLU.log.slice(-200).join('\n'); el.scrollTop = el.scrollHeight; } }
   function setStage(s) { BLU.stage = s; var el = $('updStage'); if (el) el.textContent = s; }
-  function fail(m) { BLU.error = m; BLU.done = true; setStage('失败'); log('✗ ' + m); $('btnUpdGo').disabled = false; }
+  function fail(m) { BLU.error = m; BLU.done = true; setStage('失败'); log('✗ ' + m); btnsOn(); }
 
-  var W = null, rows = [], usps = new Map(), base = null, exportedAt = null, nums = [], byNum = new Map(), expect = 0;
+  var W = null, rows = [], usps = new Map(), base = null, exportedAt = null, nums = [], byNum = new Map(), expect = 0, mode = 'full', helloWaiting = false;
 
   window.addEventListener('message', function (e) {
     if (!e.data || !e.data.type || String(e.data.type).indexOf('bl_') !== 0) return;
@@ -666,9 +666,9 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
         setStage('ISC 拉数中'); log('ISC 页面已连接，开始按天拉取 ' + START + ' ~ ' + BLCORE.addDays(todayPT(), 5));
         exportedAt = new Date().toISOString();
         W.postMessage({ type: 'bl_code', code: ISC_CODE, params: { o: ORIGIN, whs: WHS, start: START, end: BLCORE.addDays(todayPT(), 5), through: BLCORE.addDays(todayPT(), -1) } }, 'https://isc.jd.com');
-      } else if (e.origin === 'https://tools.usps.com' && BLU.stage === '等待 USPS 页面') {
-        setStage('USPS 核查中'); log('USPS 官网已连接，核查 ' + nums.length + ' 单');
-        W.postMessage({ type: 'bl_code', code: USPS_CODE, params: { o: ORIGIN, nums: nums } }, 'https://tools.usps.com');
+      } else if (e.origin === 'https://tools.usps.com' && (BLU.stage === '等待 USPS 页面' || BLU.stage === '读取未揽收单')) {
+        if (BLU.stage === '读取未揽收单') { helloWaiting = true; return; }
+        sendUsps();
       }
     } else if (m.type === 'bl_progress') { log(m.msg); }
     else if (m.type === 'bl_isc_rows') { rows = rows.concat(m.rows); }
@@ -690,9 +690,13 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
       m.res.forEach(function (r) { var p = byNum.get(r[0]); if (p) usps.set(p, { s: r[1] === 'X' ? null : r[1], time: r[2] || null, ev: r[3] || null }); });
       log(m.msg);
     }
-    else if (m.type === 'bl_usps_done') { finish(); }
+    else if (m.type === 'bl_usps_done') { if (mode === 'usps') finishUsps(); else finish(); }
     else if (m.type === 'bl_error') {
-      if (m.where === 'USPS' && base) { log('⚠ ' + m.msg + '；已核查 ' + usps.size + '/' + nums.length + ' 单，其余不核查，先写入 ISC 数据'); finish('USPS 官网未完成核查：' + m.msg); }
+      if (m.where === 'USPS' && mode === 'usps') {
+        if (usps.size) { log('⚠ ' + m.msg + '；已核查 ' + usps.size + '/' + nums.length + ' 单，先写入已核查的'); finishUsps('USPS 官网未完成核查：' + m.msg); }
+        else fail('USPS：' + m.msg);
+      }
+      else if (m.where === 'USPS' && base) { log('⚠ ' + m.msg + '；已核查 ' + usps.size + '/' + nums.length + ' 单，其余不核查，先写入 ISC 数据'); finish('USPS 官网未完成核查：' + m.msg); }
       else fail(m.where + '：' + m.msg);
     }
   });
@@ -716,30 +720,81 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
       BLU.counts.usps = cnt; BLU.counts.written = r.data;
       log('✓ 已写入：' + JSON.stringify(r.data));
       try { W && W.close(); } catch (e) {}
-      BLU.warn = warn || null; BLU.done = true; setStage(warn ? '完成（USPS 未全部核查）' : '完成'); $('btnUpdGo').disabled = false;
+      BLU.warn = warn || null; BLU.done = true; setStage(warn ? '完成（USPS 未全部核查）' : '完成'); btnsOn();
       await load();
     } catch (e) { fail(String(e && e.message || e)); }
   }
 
   function start() {
     BLU = window.BLU = { stage: '等待 ISC 页面', log: [], error: null, done: false, t0: new Date().toISOString(), counts: {} };
-    rows = []; usps = new Map(); base = null; nums = []; byNum = new Map();
-    $('updLog').textContent = ''; setStage('等待 ISC 页面'); $('btnUpdGo').disabled = true;
+    mode = 'full'; helloWaiting = false; rows = []; usps = new Map(); base = null; nums = []; byNum = new Map();
+    $('updLog').textContent = ''; setStage('等待 ISC 页面'); btnsOff();
     W = window.open(ISC_URL, 'bl_worker');
     if (!W) return fail('浏览器拦截了弹出窗口，请允许本站弹出窗口后重试');
     log('已打开 ISC 工作窗口。等待连接（需要在工作窗口执行握手脚本 BL_HELLO）…');
+  }
+
+  function btnsOn() { $('btnUpdGo').disabled = false; $('btnUspsGo').disabled = false; }
+  function btnsOff() { $('btnUpdGo').disabled = true; $('btnUspsGo').disabled = true; }
+  function sendUsps() {
+    setStage('USPS 核查中'); log('USPS 官网已连接，核查 ' + nums.length + ' 单');
+    W.postMessage({ type: 'bl_code', code: USPS_CODE, params: { o: ORIGIN, nums: nums } }, 'https://tools.usps.com');
+  }
+
+  // 只核对 USPS：不拉 ISC，用库里现有的未揽收单（bl_open_pkg）去官网核查，只更新 USPS 状态
+  async function startUsps() {
+    if (BLU.stage !== 'idle' && !BLU.done) { sec.style.display = ''; return; } // 正在跑，不重复开
+    BLU = window.BLU = { stage: '读取未揽收单', log: [], error: null, done: false, t0: new Date().toISOString(), counts: {}, mode: 'usps' };
+    mode = 'usps'; helloWaiting = false; rows = []; usps = new Map(); base = null; nums = []; byNum = new Map();
+    sec.style.display = ''; $('updLog').textContent = ''; setStage('读取未揽收单'); btnsOff();
+    W = window.open(USPS_URL, 'bl_worker'); // 必须在点击里同步打开，否则会被拦截
+    if (!W) return fail('浏览器拦截了弹出窗口，请允许本站弹出窗口后重试');
+    log('已打开 USPS 工作窗口（只核对 USPS，不拉 ISC）。等待连接（需要在工作窗口执行握手脚本 BL_HELLO）…');
+    try {
+      var pk = await fetchAll('bl_open_pkg', 'pkg_no');
+      pk.forEach(function (x) { var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
+    } catch (err) { return fail('读取未揽收单失败：' + (err && err.message || err)); }
+    log('看板里现有未揽收 ' + nums.length + ' 单');
+    if (!nums.length) { try { W.close(); } catch (err) {} BLU.done = true; setStage('完成'); log('没有未揽收的单，不需要核对'); btnsOn(); return; }
+    setStage('等待 USPS 页面');
+    if (helloWaiting) sendUsps();
+  }
+
+  async function finishUsps(warn) {
+    if (BLU.stage === '写入中' || BLU.done) return;
+    try {
+      setStage('写入中');
+      var cnt = { A: 0, P: 0, R: 0 }, miss = 0, pkgs = [];
+      usps.forEach(function (v, p) {
+        if (!v.s) { miss++; return; }
+        if (cnt[v.s] != null) cnt[v.s]++;
+        pkgs.push({ pkg_no: p, usps_status: v.s, usps_time: v.time, usps_event: v.ev });
+      });
+      log('USPS 核查完成：已扫 ' + cnt.A + '，未收货 ' + cnt.P + '，已交接未受理 ' + cnt.R + (miss ? '，未查到 ' + miss + '（保留上次状态）' : ''));
+      if (!pkgs.length) throw new Error('USPS 官网一单都没查到，未写入');
+      var r = await sb.rpc('bl_usps_update', { p: { pkgs: pkgs } });
+      if (r.error) throw new Error('写库失败：' + r.error.message);
+      BLU.counts.usps = cnt; BLU.counts.written = r.data;
+      log('✓ 已写入 USPS 核查结果：' + JSON.stringify(r.data));
+      try { W && W.close(); } catch (err) {}
+      BLU.warn = warn || null; BLU.done = true; setStage(warn ? '完成（USPS 未全部核查）' : '完成'); btnsOn();
+      await load();
+    } catch (err) { fail(String(err && err.message || err)); }
   }
 
   // UI
   var hdr = document.querySelector('header.top > div:last-child');
   var b = document.createElement('button'); b.className = 'btn'; b.id = 'btnUpd'; b.textContent = '更新数据'; hdr.insertBefore(b, $('btnReload'));
   var sec = document.createElement('section'); sec.className = 'card panel'; sec.id = 'updPanel'; sec.style.display = 'none';
-  sec.innerHTML = '<div class="ph"><h2>数据更新 <span class="hint">（管理员）</span></h2><span class="hint">从 ISC 拉最新明细 → USPS 官网逐单核查全部未揽收单 → 写入看板。约 10–20 分钟，期间不要关闭本页和弹出的工作窗口。</span></div>' +
-    '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><button class="btn" id="btnUpdGo" style="background:var(--ink);color:#fff">开始更新</button><span>状态：<b id="updStage">未开始</b></span></div>' +
+  sec.innerHTML = '<div class="ph"><h2>数据更新 <span class="hint">（管理员）</span></h2><span class="hint">ISC 每天早上定时全量更新一次；白天点「只核对 USPS」（= 顶部刷新）只去 USPS 官网重新核查未揽收单，约 4–5 分钟。期间不要关闭本页和弹出的工作窗口。</span></div>' +
+    '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap"><button class="btn" id="btnUspsGo" style="background:var(--ink);color:#fff">只核对 USPS</button><button class="btn" id="btnUpdGo">开始更新（ISC + USPS）</button><span>状态：<b id="updStage">未开始</b></span></div>' +
     '<pre id="updLog" style="max-height:260px;overflow:auto;background:#f7f7f8;border-radius:8px;padding:10px;font-size:12px;white-space:pre-wrap;margin:0"></pre>';
   $('banner').parentNode.insertBefore(sec, $('banner'));
   b.onclick = function () { sec.style.display = sec.style.display === 'none' ? '' : 'none'; };
   $('btnUpdGo').onclick = start;
+  $('btnUspsGo').onclick = startUsps;
+  $('btnReload').textContent = '刷新（核对 USPS）';
+  $('btnReload').onclick = startUsps;
 })();
 
 </script>
