@@ -688,11 +688,22 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
       BLU.counts = { rows: base.d.length, due: base.due.length, late: base.late.length, open: base.open.length };
       log('ISC 完成：' + base.d.length + ' 单；到期（含当天） ' + base.due.length + '，backlog ' + base.late.length + '，仍未揽收 ' + base.open.length);
       nums = []; byNum = new Map();
-      base.open.forEach(function (x) { var n = x.pkg.replace(/\D/g, '').slice(-22); nums.push(n); byNum.set(n, x.pkg); });
-      expect = nums.length;
-      if (!nums.length) return finish();
-      setStage('等待 USPS 页面'); log('转到 USPS 官网…');
-      W.location.href = USPS_URL;
+      (async function () {   // 省时间：当天（进行中）的单不去官网核对；上次官网已扫（A）的直接沿用，不再核对
+        var prevA = new Map();
+        try { (await fetchAll('bl_open_pkg', 'pkg_no')).forEach(function (x) { if (x.usps_status === 'A') prevA.set(x.pkg_no, x); }); } catch (err) {}
+        var reuse = 0, today = 0;
+        base.open.forEach(function (x) {
+          if (x.t > through) { today++; return; }
+          var pa = prevA.get(x.pkg);
+          if (pa) { usps.set(x.pkg, { s: 'A', time: pa.usps_time || null, ev: pa.usps_event || null }); reuse++; return; }
+          var n = x.pkg.replace(/\D/g, '').slice(-22); nums.push(n); byNum.set(n, x.pkg);
+        });
+        log('官网核对 ' + nums.length + ' 单（当天进行中 ' + today + ' 单不核对；上次官网已扫 ' + reuse + ' 单直接沿用）');
+        expect = nums.length;
+        if (!nums.length) return finish();
+        setStage('等待 USPS 页面'); log('转到 USPS 官网…');
+        W.location.href = USPS_URL;
+      })();
     }
     else if (m.type === 'bl_usps_res') {
       m.res.forEach(function (r) { var p = byNum.get(r[0]); if (p) usps.set(p, { s: r[1] === 'X' ? null : r[1], time: r[2] || null, ev: r[3] || null }); });
@@ -760,9 +771,11 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
     log('已打开 USPS 工作窗口（只核对 USPS，不拉 ISC）。等待连接（需要在工作窗口执行握手脚本 BL_HELLO）…');
     try {
       var pk = await fetchAll('bl_open_pkg', 'pkg_no');
-      pk.forEach(function (x) { var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
+      var thr = S.run && S.run.data_through, skipT = 0, skipA = 0;   // 省时间：当天（进行中）的、上次官网已扫的不再核对
+      pk.forEach(function (x) { if (thr && x.target_ascan > thr) { skipT++; return; } if (x.usps_status === 'A') { skipA++; return; } var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
+      log('跳过：当天进行中 ' + skipT + ' 单、上次官网已扫 ' + skipA + ' 单');
     } catch (err) { return fail('读取未揽收单失败：' + (err && err.message || err)); }
-    log('看板里现有未揽收 ' + nums.length + ' 单');
+    log('需要官网核对 ' + nums.length + ' 单');
     if (!nums.length) { try { W.close(); } catch (err) {} BLU.done = true; setStage('完成'); log('没有未揽收的单，不需要核对'); btnsOn(); return; }
     setStage('等待 USPS 页面');
     if (helloWaiting) sendUsps();
