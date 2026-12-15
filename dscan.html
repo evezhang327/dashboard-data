@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>/* 手机排错：脚本出错时在页面底部显示原因（ES5，旧浏览器也能跑） */(function(){function show(m){try{var d=document.getElementById('jsErr');if(!d){d=document.createElement('div');d.id='jsErr';d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:9999;background:#b91c1c;color:#fff;font:12px/1.4 -apple-system,sans-serif;padding:8px 10px;word-break:break-all';(document.body||document.documentElement).appendChild(d);}d.textContent='页面出错，请截图发给管理员：'+m+' | '+navigator.userAgent;}catch(e){}}window.addEventListener('error',function(e){var t=e.target||{};if(String(e.filename||'').indexOf('/supabase.js')>-1)return;show(t.src?('资源加载失败 '+t.src):((e.message||'error')+(e.filename?' @'+String(e.filename).split('/').pop()+':'+e.lineno:'')));},true);window.addEventListener('unhandledrejection',function(e){var r=e.reason;show('Promise: '+(r&&r.message||r));});})();</script>
+<title>Dscan 清理 · SpeedX / USPS</title>
+<script src="config.js" onerror="void 0"></script>
+<script src="supabase.js"></script>
+<script>window.supabase||document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"><\/script>')</script>
+<style>
+:root{--bg:#f5f5f6;--card:#fff;--line:#e7e8ec;--line2:#f0f1f4;--ink:#0f172a;--ink2:#4b5563;--ink3:#94a3b8;--red:#E1251B;--good:#0a7a0a;--good-bg:#e9f7e9;--warn:#946200;--warn-bg:#fdf4e1;--bad:#c62828;--bad-bg:#fbeaea;--muted:#f1f3f6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+.wrap{max-width:1320px;margin:0 auto;padding:22px 28px 60px}
+.nav{display:flex;gap:22px;border-bottom:1px solid #e5e7eb;margin-bottom:20px;overflow-x:auto}
+.nav a{padding:10px 2px;text-decoration:none;color:#6b7280;font-weight:600;font-size:15px;white-space:nowrap}
+.nav a.on{color:var(--red);border-bottom:3px solid var(--red);margin-bottom:-1px}
+header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:26px;line-height:1.2;margin:0}
+h1::before{content:"";display:inline-block;width:6px;height:24px;background:var(--red);border-radius:3px;margin-right:10px;vertical-align:-3px}
+.sub{color:#6b7280;margin-top:6px;font-size:14px}
+.btn{border:1px solid #e5e7eb;background:#fff;padding:8px 14px;border-radius:10px;cursor:pointer;font-size:13px;color:var(--ink);text-decoration:none}
+.btn.sm{padding:4px 10px;font-size:12px;border-radius:8px}
+.btn.primary{background:var(--red);border-color:var(--red);color:#fff}
+.card{background:#fff;border-radius:14px;box-shadow:0 1px 2px #0000000d,0 1px 8px #0000000a}
+.filters{padding:14px 18px;display:flex;gap:12px 18px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px}
+.filters label{display:block;font-size:12px;color:var(--ink2);margin-bottom:6px;font-weight:600}
+.filters select,.filters input{padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;min-width:130px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:#fff;padding:7px 12px;cursor:pointer;font-size:13px;color:var(--ink2)}
+.seg button.on{background:var(--red);color:#fff}
+.sum td.cl,td.cl{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.dkpi{grid-column:span 2}.dpair{display:flex;gap:18px}.dpair>div{display:flex;flex-direction:column}.dpair em{font-style:normal;font-size:11px;color:var(--ink3)}
+.kpis{display:grid;grid-template-columns:repeat(9,1fr);gap:12px;margin-bottom:16px}
+.kpi{padding:14px 16px}
+.kpi small{display:block;color:#6b7280;font-size:12px}
+.kpi b{display:block;font-size:24px;font-variant-numeric:tabular-nums;margin-top:2px}
+.kpi i{font-style:normal;color:var(--ink3);font-size:12px}
+.kpi.red b{color:var(--red)}
+.panel{padding:18px 20px;margin-bottom:16px}
+.panel h2{font-size:15px;margin:0}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.hint{color:var(--ink3);font-size:12px}
+.tbl-wrap{overflow:auto;border:1px solid #eeeeef;border-radius:12px;max-height:70vh}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:600;color:#6b7280;text-align:left;font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;background:#fafafa;position:sticky;top:0;z-index:1}
+th.grp{text-align:center;border-left:1px solid var(--line);background:#f4f6f9;top:0}
+td{padding:7px 10px;border-bottom:1px solid var(--line2);white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.bl,th.bl{border-left:1px solid var(--line)}
+tr.total td{font-weight:700;background:#fafafa}
+tr.click{cursor:pointer} tr.click:hover td{background:#fff7f6}
+.r-good{color:var(--good);font-weight:600}.r-warn{color:var(--warn);font-weight:600}.r-bad{color:var(--bad);font-weight:700}
+.mx td.cell{text-align:center;cursor:pointer;min-width:74px}
+.mx td.cell b{display:block;font-size:13px}
+.mx td.cell small{color:var(--ink3);font-size:11px}
+.mx td.c-good{background:#eef8ee}.mx td.c-ok{background:#fff}.mx td.c-warn{background:#fdf6e6}.mx td.c-bad{background:#fbe9e9}
+.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--muted);color:var(--ink2);margin-right:3px}
+.tag.bad{background:var(--bad-bg);color:var(--bad)}.tag.warn{background:var(--warn-bg);color:var(--warn)}.tag.info{background:#eef2ff;color:#3949ab}
+.rfstat{padding:10px 14px;border-radius:12px;background:#f3f6ff;color:#23408e;border:1px solid #d6e0fb;margin-bottom:14px;font-size:13px}.rfstat.ok{background:#f1faf1;color:#1d6b1d;border-color:#cde9cd}.rfstat.bad{background:#fff6f5;color:#8a1c14;border-color:#fbd5d1}
+.focus{padding:14px 16px;margin-bottom:16px;border-left:4px solid var(--bad)}.focus h2{margin:0 0 8px;font-size:16px}.focus .fi{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;font-size:14px}.focus .fi:hover{background:var(--muted)}.focus .fi b.n{font-size:16px;min-width:22px;color:var(--bad)}.focus .fi .why{color:var(--ink2);font-size:12.5px;margin-left:auto;text-align:right}
+.banner{padding:10px 14px;border-radius:12px;background:#fff6f5;color:#8a1c14;border:1px solid #fbd5d1;margin-bottom:14px;font-size:13px}
+.banner.info{background:#eef2f7;color:var(--ink2);border-color:#e1e6ee}
+.empty{color:var(--ink3);text-align:center;padding:26px 10px;font-size:13px}
+.login{max-width:380px;margin:12vh auto;padding:28px}
+.login input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-top:10px}
+.foot{color:var(--ink3);font-size:12px;margin-top:10px;line-height:1.8}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;min-width:90px;background:#f1f3f6}
+.bar i{display:block;height:100%}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--ink2)}
+.chips button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.chips button em{font-style:normal;opacity:.7;margin-left:4px}
+@media (max-width:1300px){.kpis{grid-template-columns:repeat(4,1fr)}}
+@media (max-width:640px){.wrap{padding:16px 12px 40px}h1{font-size:22px}.kpis{grid-template-columns:repeat(2,1fr)}.kpi b{font-size:20px}.filters select,.filters input{min-width:0;width:100%}.filters>div{flex:1 1 45%}}
+
+.mtx td,.mtx th{text-align:center;padding:5px 7px;font-variant-numeric:tabular-nums}
+.mtx th.rowh,.mtx td.rowh{text-align:left;position:sticky;left:0;background:#fafafa;z-index:2;font-weight:600;color:#4b5563}
+.mtx td.dg{background:#e9f7e9;font-weight:700}
+.mtx td.h1{background:#fdf4e1}.mtx td.h2{background:#fbe3c8}.mtx td.h3{background:#f8cbad}
+.mtx tr.now td{border-top:2px solid var(--line);font-weight:600;background:#fffaf0}
+.mtx tr.usps td{font-weight:700;background:#fbeaea}
+.mtx td.push{background:#fdf4e1}.mtx td.same{background:#e9f7e9}
+.mtx td.tot,.mtx th.tot{font-weight:700;border-left:1px solid var(--line)}
+tr.red td{background:#fbeaea}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:var(--muted);color:var(--ink2)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.kpis.bl{grid-template-columns:repeat(6,1fr)}
+@media (max-width:1100px){.kpis.bl{grid-template-columns:repeat(3,1fr)}}
+
+.kpis.dl{grid-template-columns:repeat(6,1fr)}
+@media (max-width:1100px){.kpis.dl{grid-template-columns:repeat(3,1fr)}}
+.mtx td.ing,.mtx th.ing{background:#fffaf0}
+</style>
+</head>
+<body>
+<div id="loginView" class="wrap" style="display:none">
+  <nav class="nav"><a href="index.html">提货看板</a><a href="daily.html">日均预测</a><a href="scan.html">揽收妥投达成</a><a href="issues.html">异常待办</a><a href="backlog.html">USPS Backlog</a><a href="dscan.html" class="on">Dscan 清理</a></nav>
+  <div class="card login" style="margin:8vh auto;text-align:center">
+  <div style="font-size:36px;line-height:1">🔒</div>
+  <h2 style="margin:10px 0 4px">无权限访问</h2><div class="sub">「Dscan 清理」看板仅管理员可查看，请用管理员账号登录</div>
+  <form id="loginForm"><input id="email" type="email" placeholder="邮箱" required><input id="pwd" type="password" placeholder="密码" required>
+  <div id="loginErr" style="color:var(--bad);font-size:13px;min-height:20px;margin-top:8px"></div>
+  <button class="btn" style="width:100%;background:var(--ink);color:#fff;padding:10px" type="submit">登录</button></form>
+  <div style="margin-top:12px"><a href="index.html" class="hint">← 返回提货看板</a></div>
+  </div>
+</div>
+
+<div id="app" class="wrap" style="display:none">
+  <nav class="nav"><a href="index.html">提货看板</a><a href="daily.html">日均预测</a><a href="scan.html">揽收妥投达成</a><a href="issues.html">异常待办</a><a href="backlog.html">USPS Backlog</a><a href="dscan.html" class="on">Dscan 清理</a></nav>
+  <header class="top">
+    <div>
+      <h1>Dscan 清理</h1>
+      <div class="sub">自营仓 · SpeedX / USPS · 按 ISC 目标DSCAN日期分批（不顺延）· 不及时 = ISC「妥投是否及时」= 否 · 按实际妥投日期计清理 · 最近 14 天</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="hint" id="runInfo"></span>
+      <button class="btn" id="btnReload">刷新</button>
+      <button class="btn" id="btnLogout">退出</button>
+    </div>
+  </header>
+  <div id="banner"></div>
+  <section class="card filters">
+    <div><label>服务商</label><div class="seg" id="fSvc"><button data-v="ALL" class="on">全部</button><button data-v="SpeedX">SpeedX</button><button data-v="USPS">USPS</button></div></div>
+    <div><label>仓库 / Hub</label><select id="fWh"></select></div>
+  </section>
+  <div class="kpis dl" id="kpis"></div>
+
+  <section class="card panel">
+    <div class="ph"><h2>清理矩阵</h2><span class="hint">列 = 目标DSCAN日（这批不及时的单），行 = 查看日；往下看一列 = 这批每天结束时还剩多少没妥投。绿色 = 当天不及时；底部是每批目标量和履约率。「进行中」= 今天，还没结束</span></div>
+    <div class="tbl-wrap" id="mxTbl"></div>
+  </section>
+
+  <section class="card panel">
+    <div class="ph"><h2>按仓库 / Hub</h2><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="hint">点一行切换到该仓库 / Hub</span><div class="seg" id="cmpSeg"><button data-m="rate" class="on">履约率</button><button data-m="late">不及时</button><button data-m="open">仍未妥投</button></div></div></div>
+    <div class="tbl-wrap" id="cmpTbl"></div>
+  </section>
+
+  <section class="card panel">
+    <div class="ph"><h2>仍未妥投明细</h2><div style="display:flex;gap:8px;align-items:center"><span class="hint" id="opHint"></span><button class="btn sm" id="btnXlsx">⬇ Excel</button></div></div>
+    <div class="chips" id="stChips" style="margin-bottom:10px"></div>
+    <div class="tbl-wrap" id="opTbl"></div>
+  </section>
+
+  <details class="foot"><summary style="cursor:pointer">口径说明</summary>
+    范围：11 个自营仓，ISC 业务分类 = 消费者仓配、国家 = 美国，尾程产品名称含 SpeedX 或 USPS（SpeedX 的 Hub 取自产品名 Standard JFK / ATL / LAX）。<br>
+    批次 = ISC「目标DSCAN日期」，按 ISC 原样，周末不顺延。不及时 = ISC「妥投是否及时」= 否；之后按「实际妥投时间」所在日期计为当天清理，晚到妥投也算清理。<br>
+    今天这一批在今天结束前都是「进行中」：ISC 会先把还没妥投的标成「否」，所以不计入顶部卡片和履约率。<br>
+    数据来源：ISC 尾程时效明细，Mac 每天自动更新（最近 14 个目标日整批重算）。
+  </details>
+</div>
+
+<script>
+const CFG=window.APP_CONFIG||{};
+const sb=window.supabase.createClient(CFG.SUPABASE_URL,CFG.SUPABASE_ANON_KEY);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=n=>(n||0).toLocaleString('en-US');
+const pf=v=>v==null?'—':(v>=99.95&&v<100?'99.9':v.toFixed(1))+'%';
+const WHA={'EWR-LG-1-US':'NJ1','EWR-SM-2-US':'NJ2','EWR-SM-3-US':'NJ3','EWR-LG-5-US':'NJ5','ATL-SM-2-US':'ATL2','ONT-SM-2-US':'LAX2','LAX-LG-1-US':'LAX1','ONT-LG-4-US':'LAX4','ONT-LG-5-US':'LAX5','LAS-CS-1-US':'LAS1','HOU-SM-1-US':'HOU1'};
+const whn=w=>(WHA[w]||w)+' · '+String(w||'').replace('-US','');
+const md=d=>{const p=d.split('-');return (+p[1])+'/'+(+p[2]);};
+const wd=d=>'日一二三四五六'[new Date(d+'T12:00:00Z').getUTCDay()];
+const addDays=(d,n)=>{const t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);};
+function dayList(a,b){const r=[];for(let d=a;d<=b;d=addDays(d,1))r.push(d);return r;}
+const S={run:null,daily:[],matrix:[],open:[],f:{svc:'ALL',wh:'ALL'},cmp:'rate',st:'ALL'};
+const keyOf=x=>x.svc==='SpeedX'&&x.hub?'HUB:'+x.hub:'WH:'+x.wh;
+const keyName=k=>k.startsWith('HUB:')?'SpeedX '+k.slice(4):whn(k.slice(3));
+function inScope(x){ if(S.f.svc!=='ALL'&&x.svc!==S.f.svc) return false; const f=S.f.wh; if(f==='ALL') return true;
+  if(f.startsWith('HUB:')) return x.svc==='SpeedX'&&x.hub===f.slice(4); return x.wh===f.slice(3); }
+const rc=v=>v==null?'':v>=95?'r-good':v>=85?'r-warn':'r-bad';
+async function fetchAll(table,order){ let out=[],from=0;
+  for(;;){const r=await sb.from(table).select('*').order(order).range(from,from+999); if(r.error) throw new Error(table+'：'+r.error.message);
+    out=out.concat(r.data); if(r.data.length<1000) break; from+=1000;} return out; }
+async function load(){
+  $('banner').innerHTML='<div class="hint" style="margin-bottom:10px">读取中…</div>';
+  try{
+    const rr=await sb.from('dl_run').select('*').order('id',{ascending:false}).limit(1); if(rr.error) throw new Error('dl_run：'+rr.error.message);
+    S.run=rr.data[0]||null;
+    [S.daily,S.matrix,S.open]=await Promise.all([fetchAll('dl_daily','d'),fetchAll('dl_matrix','cohort'),fetchAll('dl_open_pkg','target')]);
+    $('banner').innerHTML='';
+  }catch(e){ $('banner').innerHTML=`<div class="card panel" style="color:var(--bad)">读取失败：${esc(e.message)}</div>`; return; }
+  if(!S.run){ $('banner').innerHTML='<div class="card panel">还没有数据</div>'; return; }
+  S.today=addDays(S.run.data_through,1); S.y=S.run.data_through;
+  S.days=[...new Set(S.daily.map(x=>x.d))].sort().filter(d=>d<=S.today);
+  $('runInfo').textContent=`更新 ${new Date(S.run.run_at).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} PT · 数据到 ${md(S.y)}（${md(S.today)} 进行中）`;
+  const keys=[...new Set(S.daily.map(keyOf))].sort((a,b)=>a.localeCompare(b));
+  $('fWh').innerHTML='<option value="ALL">全部</option>'+keys.map(k=>`<option value="${k}">${esc(keyName(k))}</option>`).join('');
+  $('fWh').value=S.f.wh; render();
+}
+const sum=(a,k)=>a.reduce((s,x)=>s+(x[k]||0),0);
+function render(){ renderKpi(); renderMatrix(); renderCmp(); renderOpen(); }
+function renderKpi(){
+  const t=S.today,y=S.y, dl=S.daily.filter(inScope), done=dl.filter(x=>x.d<t), yd=dl.filter(x=>x.d===y);
+  const op=S.open.filter(inScope), opDone=op.filter(x=>x.target<t), opToday=op.length-opDone.length, old=op.filter(x=>x.target<=addDays(y,-3)).length;
+  const k=[
+    ['仍未妥投（不及时）',fmt(opDone.length),opToday?`另有今天进行中 ${fmt(opToday)} 单`:'目标日已过、还没妥投',true],
+    ['超过 3 天未妥投',fmt(old),`目标DSCAN ≤ ${md(addDays(y,-3))}`,old>0],
+    [`${md(y)} 目标量`,fmt(sum(yd,'target_qty')),''],
+    [`${md(y)} 不及时`,fmt(sum(yd,'late_qty')),`其中仍未妥投 ${fmt(sum(yd,'open_qty'))}`],
+    [`${md(y)} 履约率`,pf(sum(yd,'target_qty')?100*sum(yd,'ontime_qty')/sum(yd,'target_qty'):null),''],
+    ['14 天履约率',pf(sum(done,'target_qty')?100*sum(done,'ontime_qty')/sum(done,'target_qty'):null),done.length?`${md(S.days[0])}–${md(y)} · ${fmt(sum(done,'target_qty'))} 单`:'']];
+  $('kpis').innerHTML=k.map(x=>`<div class="card kpi${x[3]?' red':''}"><small>${x[0]}</small><b>${x[1]}</b><i>${x[2]}</i></div>`).join('');
+}
+function renderMatrix(){
+  const days=S.days,t=S.today, m=new Map();
+  for(const x of S.matrix){ if(!inScope(x)) continue; const k=x.cohort+'|'+x.obs; m.set(k,(m.get(k)||0)+x.remaining); }
+  const dl=S.daily.filter(inScope), byD=d=>dl.filter(x=>x.d===d);
+  const ing=d=>d===t?' 进行中':'';
+  let h='<table class="mtx"><thead><tr><th class="rowh">查看日 \\ 目标日</th>'+days.map(c=>`<th class="${c===t?'ing':''}">${md(c)}<br><span class="hint">${wd(c)}${ing(c)}</span></th>`).join('')+'<th class="tot">当日未妥投合计</th></tr></thead><tbody>';
+  for(const o of days){ let tot=0;
+    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}${ing(o)}</span></td>`+days.map(c=>{ if(c>o) return '<td></td>'; const v=m.get(c+'|'+o)||0; tot+=v;
+      return `<td class="${c===o?'dg':v?(o>=addDays(c,3)?'h3':o>=addDays(c,2)?'h2':'h1'):''}">${v?fmt(v):''}</td>`; }).join('')+`<td class="tot">${fmt(tot)}</td></tr>`; }
+  h+='<tr class="now"><td class="rowh">目标量</td>'+days.map(c=>`<td>${fmt(sum(byD(c),'target_qty'))}</td>`).join('')+'<td class="tot"></td></tr>';
+  h+='<tr class="now"><td class="rowh">不及时</td>'+days.map(c=>`<td>${fmt(sum(byD(c),'late_qty'))}</td>`).join('')+'<td class="tot"></td></tr>';
+  h+='<tr class="now"><td class="rowh">履约率</td>'+days.map(c=>{const tq=sum(byD(c),'target_qty'),v=tq&&c<t?100*sum(byD(c),'ontime_qty')/tq:null; return `<td class="${rc(v)}">${c<t?pf(v):'进行中'}</td>`;}).join('')+'<td class="tot"></td></tr>';
+  $('mxTbl').innerHTML=h+'</tbody></table>';
+}
+function renderCmp(){
+  const days=S.days,t=S.today,mode=S.cmp, svcOk=x=>S.f.svc==='ALL'||x.svc===S.f.svc;
+  const g=new Map(); for(const x of S.daily){ if(!svcOk(x)) continue; const k=keyOf(x); if(!g.has(k)) g.set(k,[]); g.get(k).push(x); }
+  const opn=new Map(); for(const x of S.open){ if(!svcOk(x)||x.target>=t) continue; const k=keyOf(x); opn.set(k,(opn.get(k)||0)+1); }
+  const val=rs=>{ if(!rs.length) return null; const tq=sum(rs,'target_qty'); return mode==='rate'?(tq?100*sum(rs,'ontime_qty')/tq:null):mode==='late'?sum(rs,'late_qty'):sum(rs,'open_qty'); };
+  const show=v=>v==null?'':mode==='rate'?pf(v):(v?fmt(v):'');
+  let h='<table><thead><tr><th>仓库 / Hub</th><th class="num">14 天目标量</th><th class="num">不及时</th><th class="num">履约率</th><th class="num">仍未妥投</th>'+days.map(d=>`<th class="num bl">${md(d)}${d===t?' 进行中':''}</th>`).join('')+'</tr></thead><tbody>';
+  const keys=[...g.keys()].sort((a,b)=>sum(g.get(b),'late_qty')-sum(g.get(a),'late_qty'));
+  for(const k of keys){ const rs=g.get(k), done=rs.filter(x=>x.d<t), tq=sum(done,'target_qty'), rate=tq?100*sum(done,'ontime_qty')/tq:null;
+    h+=`<tr class="click${S.f.wh===k?' red':''}" data-k="${k}"><td><b>${esc(keyName(k))}</b></td><td class="num">${fmt(tq)}</td><td class="num">${fmt(sum(done,'late_qty'))}</td><td class="num ${rc(rate)}">${pf(rate)}</td><td class="num">${fmt(opn.get(k)||0)}</td>`+
+      days.map(d=>{const v=d<t||mode!=='rate'?val(rs.filter(x=>x.d===d)):null; return `<td class="num bl ${mode==='rate'?rc(v):''}">${d===t&&mode==='rate'?'':show(v)}</td>`;}).join('')+'</tr>'; }
+  $('cmpTbl').innerHTML=keys.length?h+'</tbody></table>':'<div class="empty">没有数据</div>';
+}
+function opRows(){ return S.open.filter(inScope).filter(x=>S.st==='ALL'||(x.status||'（空）')===S.st).sort((a,b)=>a.target<b.target?-1:a.target>b.target?1:0); }
+function renderOpen(){
+  const base=S.open.filter(inScope), cnt=new Map(); base.forEach(x=>{const s=x.status||'（空）'; cnt.set(s,(cnt.get(s)||0)+1);});
+  $('stChips').innerHTML=[['ALL','全部',base.length],...[...cnt.entries()].sort((a,b)=>b[1]-a[1]).map(([s,n])=>[s,s,n])].map(([v,l,n])=>`<button data-v="${esc(v)}" class="${S.st===v?'on':''}">${esc(l)}<em>${fmt(n)}</em></button>`).join('');
+  const rs=opRows(), t=S.today;
+  $('opHint').textContent=`共 ${fmt(rs.length)} 单（含今天进行中 ${fmt(rs.filter(x=>x.target>=t).length)}）· 页面显示前 300 条，Excel 导出全部`;
+  $('opTbl').innerHTML=rs.length?'<table><thead><tr><th>目标DSCAN</th><th>服务商</th><th>仓库 / Hub</th><th>包裹单号</th><th>履约状态</th><th>交接</th><th>揽收</th><th>收件州</th><th>城市</th><th>邮编</th><th>客户</th></tr></thead><tbody>'+
+    rs.slice(0,300).map(x=>`<tr><td>${md(x.target)}${x.target>=t?' <span class="tag warn">进行中</span>':''}</td><td>${esc(x.svc)}</td><td>${esc(keyName(keyOf(x)))}</td><td><b>${esc(x.pkg)}</b></td><td>${esc(x.status||'')}</td><td>${esc(x.handover_at||'')}</td><td>${esc(x.ascan_at||'')}</td><td>${esc(x.state||'')}</td><td>${esc(x.city||'')}</td><td>${esc(x.zip||'')}</td><td>${esc(x.customer||'')}</td></tr>`).join('')+'</tbody></table>':'<div class="empty">没有仍未妥投的单</div>';
+}
+function lib(u){return new Promise((ok,no)=>{if(window.XLSX) return ok(); const s=document.createElement('script'); s.src=u; s.onload=ok; s.onerror=()=>no(new Error('加载失败')); document.head.appendChild(s);});}
+$('btnXlsx').onclick=async()=>{ try{ await lib('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+  const rs=opRows().map(x=>({'目标DSCAN日期':x.target,'服务商':x.svc,'Hub':x.hub||'','仓库':WHA[x.wh]||x.wh,'仓库代码':x.wh,'尾程产品':x.spp,'包裹单号':x.pkg,'履约状态':x.status||'','交接时间':x.handover_at||'','揽收时间':x.ascan_at||'','收件州':x.state||'','收件城市':x.city||'','收件邮编':x.zip||'','客户名称':x.customer||'','今天进行中':x.target>=S.today?'是':''}));
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rs),'仍未妥投');
+  XLSX.writeFile(wb,'Dscan_仍未妥投_'+(S.f.svc==='ALL'?'SpeedX_USPS':S.f.svc)+'_'+md(S.y).replace('/','-')+'.xlsx'); }catch(e){ alert('导出失败：'+e.message); } };
+$('fSvc').onclick=e=>{const b=e.target.closest('button'); if(!b) return; S.f.svc=b.dataset.v; [...$('fSvc').children].forEach(x=>x.classList.toggle('on',x===b)); render();};
+$('fWh').onchange=e=>{S.f.wh=e.target.value; render();};
+$('cmpSeg').onclick=e=>{const b=e.target.closest('button'); if(!b) return; S.cmp=b.dataset.m; [...$('cmpSeg').children].forEach(x=>x.classList.toggle('on',x===b)); renderCmp();};
+$('cmpTbl').onclick=e=>{const tr=e.target.closest('tr[data-k]'); if(!tr) return; S.f.wh=S.f.wh===tr.dataset.k?'ALL':tr.dataset.k; $('fWh').value=S.f.wh; render(); window.scrollTo({top:0,behavior:'smooth'});};
+$('stChips').onclick=e=>{const b=e.target.closest('button'); if(!b) return; S.st=b.dataset.v; renderOpen();};
+$('btnReload').onclick=load;
+$('btnLogout').onclick=async()=>{await sb.auth.signOut(); location.reload();};
+$('loginForm').onsubmit=async e=>{e.preventDefault(); const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pwd').value}); if(error){$('loginErr').textContent='登录失败：'+error.message;return;} start();};
+async function start(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){ $('loginView').style.display='block'; $('app').style.display='none'; return; }
+  const adm=await sb.rpc('is_admin');
+  if(!adm.data){ $('loginView').style.display='block'; $('app').style.display='none'; $('loginErr').textContent='「Dscan 清理」仅管理员可查看。'; return; }
+  $('loginView').style.display='none'; $('app').style.display='block';
+  load();
+}
+start();
+</script>
+</body>
+</html>
