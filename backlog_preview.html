@@ -217,12 +217,13 @@ function renderKpi(){
   const sum=(arr,k)=>arr.reduce((a,x)=>a+(x[k]||0),0);
   const rng=dl.filter(x=>x.d>=from&&x.d<=to&&x.d<=t);
   const last=dl.filter(x=>x.d===t);
-  const co=S.cohort.filter(x=>inScope(x.wh));
+  const co=S.cohort.filter(x=>inScope(x.wh)&&x.cohort<=t);   // 不含当天（进行中）
+  const ingN=sum(S.cohort.filter(x=>inScope(x.wh)&&x.cohort>t),'open_now');
   const openNow=sum(co,'open_now'), uspsOk=sum(co,'usps_scanned');
   const old=co.filter(x=>x.cohort<=addDays(t,-3));
   const oldOpen=sum(old,'open_now')-sum(old,'usps_scanned');
   const k=[
-    ['当前未清（ISC）',fmt(openNow),'导出时仍未揽收',true],
+    ['当前未清（ISC）',fmt(openNow),'导出时仍未揽收'+(ingN?`（另有当天进行中 ${fmt(ingN)} 单）`:''),true],
     ['USPS 核实后未清',fmt(openNow-uspsOk),`官网已扫 ${fmt(uspsOk)} 单视为已清`,true],
     ['超过 3 天未清',fmt(oldOpen),`目标ASCAN ≤ ${md(addDays(t,-3))}，USPS 核实后`,oldOpen>0],
     [`${md(t)} 新增 backlog`,fmt(sum(last,'new_backlog')),`目标量 ${fmt(sum(last,'target_qty'))}`],
@@ -254,7 +255,7 @@ function renderMatrix(){
 function renderCmp(){
   const t=S.run.data_through, from=S.f.from, to=S.f.to, days=dayList(from,to), mode=S.cmp;
   const by=new Map(); for(const x of S.daily){ if(!by.has(x.wh)) by.set(x.wh,new Map()); by.get(x.wh).set(x.d,x); }
-  const coBy=new Map(); for(const x of S.cohort){ const a=coBy.get(x.wh)||{open:0,u:0,old:0}; a.open+=x.open_now; a.u+=x.usps_scanned; if(x.cohort<=addDays(t,-3)) a.old+=x.open_now-x.usps_scanned; coBy.set(x.wh,a); }
+  const coBy=new Map(); for(const x of S.cohort){ if(x.cohort>t) continue; const a=coBy.get(x.wh)||{open:0,u:0,old:0}; a.open+=x.open_now; a.u+=x.usps_scanned; if(x.cohort<=addDays(t,-3)) a.old+=x.open_now-x.usps_scanned; coBy.set(x.wh,a); }
   const val=(r)=>!r?null:mode==='total'?r.total_backlog:mode==='new'?r.new_backlog:(r.target_qty&&r.d<=t?100*r.ontime_qty/r.target_qty:null);
   const show=(v)=>v==null?'':mode==='rate'?pf(v):(v?fmt(v):'');
   const rc=(v)=>mode!=='rate'||v==null?'':v>=95?'r-good':v>=85?'r-warn':'r-bad';
