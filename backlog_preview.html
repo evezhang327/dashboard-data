@@ -149,7 +149,7 @@ tr.red td{background:#fbeaea}
   <details class="foot"><summary style="cursor:pointer">口径说明</summary>
     范围：11 个自营仓（LAX1/2/4/5、LAS1、NJ1/2/3/5、ATL2、HOU1），产品 SPB351968（Ground Advantage）、SPB172272（Priority Mail），ISC 业务分类 = 消费者仓配。<br>
     backlog：目标ASCAN日期当天结束时仍未揽收（ISC「揽收是否及时」= 否）。之后按 ISC 揽收时间所在日期计为当天清理；迟扫也算清理。<br>
-    目标ASCAN 口径以导出时 ISC 为准（页面右上角注明「顺延 / 不顺延」）。ISC 揽收数据约 T+1 回传，最新一天仅供参考。<br>
+    目标ASCAN 落在周六 / 周日的一律顺延到下周一（与 Last Mile 报表一致），顺延的单按周一重新判定是否及时；右上角「顺延 / 不顺延」只表示 ISC 原始数据的版本。ISC 揽收数据约 T+1 回传，最新一天仅供参考。<br>
     「USPS 核实后」：对超过 3 天仍未揽收的单在 USPS 官网逐单查询；官网已有实物扫描（Accepted / 在途 / 已妥投）的视为已清，仅面单信息（Pre-Shipment）= USPS 未收货，Shipment Received = 交接信息已到但未受理。<br>
     数据来源：ISC 尾程时效明细（手动导出），USPS 官网 tools.usps.com。
   </details>
@@ -418,14 +418,19 @@ var BLCORE = (function () {
   function addDays(d, n) { var x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
   function dayList(a, b) { var r = []; for (var d = a; d <= b; d = addDays(d, 1)) r.push(d); return r; }
   function inc(m, k, v) { m.set(k, (m.get(k) || 0) + (v == null ? 1 : v)); }
+  function wkShift(t) { if (!t) return t; var w = new Date(t + 'T12:00:00Z').getUTCDay(); return w === 6 ? addDays(t, 2) : w === 0 ? addDays(t, 1) : t; }   // 周六 +2、周日 +1 → 周一
 
   function base(rowsIn, through, upto) {
     upto = upto || through; // upto = 当天（进行中），through = 最近一个完整日
     var seen = new Set(), d = [];
     for (var i = 0; i < rowsIn.length; i++) {
       var r = rowsIn[i]; if (!r.pkg || seen.has(r.pkg)) continue; seen.add(r.pkg);
-      d.push({ pkg: r.pkg, wh: r.wh, t: (r.t || '').slice(0, 10), at: r.at || '', ok: r.ok || '', ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
-        ad: (r.at || '').slice(0, 10), hd: (r.ho || '').slice(0, 10) });
+      // 周末顺延（12/15 用户）：不管 ISC 哪一版，目标日在周六 / 周日的一律算到下周一（与 Last Mile 报表一致）；
+      // 被顺延的单按顺延后的目标日重新判定是否及时：揽收日 ≤ 周一 = 按时；周一过了还没揽收 = 超时；还没到周一 = 待定
+      var t0 = (r.t || '').slice(0, 10), t = wkShift(t0), ad = (r.at || '').slice(0, 10), ok = r.ok || '';
+      if (t !== t0) ok = ad ? (ad <= t ? '是' : '否') : (t < upto ? '否' : '');
+      d.push({ pkg: r.pkg, wh: r.wh, t: t, t_isc: t0, at: r.at || '', ok: ok, ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
+        ad: ad, hd: (r.ho || '').slice(0, 10) });
     }
     var due = d.filter(function (x) { return x.t && x.t <= upto; });
     var late = due.filter(function (x) { return x.ok === '否'; });
@@ -503,7 +508,7 @@ var BLCORE = (function () {
 
   // ISC 目标ASCAN 口径：大仓 11/26（感恩节）有目标单 → 不顺延，否则顺延
   function iscVersion(B) {
-    var n = B.d.filter(function (x) { return x.wh === 'EWR-LG-1-US' && x.t === '2026-11-26'; }).length;
+    var n = B.d.filter(function (x) { return x.wh === 'EWR-LG-1-US' && x.t_isc === '2026-11-26'; }).length;
     return n > 0 ? '不顺延' : '顺延';
   }
   return { base: base, tables: tables, iscVersion: iscVersion, addDays: addDays };
