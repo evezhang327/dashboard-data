@@ -149,7 +149,7 @@ tr.red td{background:#fbeaea}
   <details class="foot"><summary style="cursor:pointer">口径说明</summary>
     范围：11 个自营仓（LAX1/2/4/5、LAS1、NJ1/2/3/5、ATL2、HOU1），产品 SPB351968（Ground Advantage）、SPB172272（Priority Mail），ISC 业务分类 = 消费者仓配。<br>
     backlog：目标ASCAN日期当天结束时仍未揽收（ISC「揽收是否及时」= 否）。之后按 ISC 揽收时间所在日期计为当天清理；迟扫也算清理。<br>
-    目标ASCAN 口径以导出时 ISC 为准（页面右上角注明「顺延 / 不顺延」）。ISC 揽收数据约 T+1 回传，最新一天仅供参考。<br>
+    目标ASCAN 落在周六 / 周日的一律顺延到下周一（与 Last Mile 报表一致），顺延的单按周一重新判定是否及时；右上角「顺延 / 不顺延」只表示 ISC 原始数据的版本。ISC 揽收数据约 T+1 回传，最新一天仅供参考。<br>
     「USPS 核实后」：对超过 3 天仍未揽收的单在 USPS 官网逐单查询；官网已有实物扫描（Accepted / 在途 / 已妥投）的视为已清，仅面单信息（Pre-Shipment）= USPS 未收货，Shipment Received = 交接信息已到但未受理。<br>
     数据来源：ISC 尾程时效明细（手动导出），USPS 官网 tools.usps.com。
   </details>
@@ -197,7 +197,8 @@ async function load(){
   if(!S.run){ $('banner').innerHTML='<div class="card panel">还没有导入数据</div>'; return; }
   const r=S.run;
   $('runInfo').innerHTML=`ISC 导出 ${new Date(r.exported_at).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} PT · 口径：<span class="tag warn">${esc(r.isc_version||'—')}</span> · 数据到 ${md(r.data_through)}`+(r.usps_checked_at?` · USPS 核查 ${new Date(r.usps_checked_at).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:'');
-  if(!S.f.from){ S.f.from='2026-11-20'; S.f.to=r.data_through; }
+  const prevLast=S.last; S.last=S.daily.reduce((a,x)=>x.d>a?x.d:a,r.data_through); // 含当天（进行中）
+  if(!S.f.from){ S.f.from='2026-11-20'; S.f.to=S.last; } else if(S.f.to===prevLast) S.f.to=S.last;
   $('fFrom').value=S.f.from; $('fTo').value=S.f.to;
   render();
 }
@@ -207,41 +208,43 @@ function opts(){
 }
 function render(){ renderKpi(); renderMatrix(); renderCmp(); renderShift(); renderCt(); }
 
+const ing=d=>d>S.run.data_through&&d===S.last?' 进行中':'';
 function agg(rows,keyFn,valFn){const m=new Map();for(const x of rows){if(!inScope(x.wh))continue;const k=keyFn(x);m.set(k,(m.get(k)||0)+valFn(x));}return m;}
 
 function renderKpi(){
   const t=S.run.data_through, from=S.f.from, to=S.f.to;
   const dl=S.daily.filter(x=>inScope(x.wh));
   const sum=(arr,k)=>arr.reduce((a,x)=>a+(x[k]||0),0);
-  const rng=dl.filter(x=>x.d>=from&&x.d<=to);
+  const rng=dl.filter(x=>x.d>=from&&x.d<=to&&x.d<=t);
   const last=dl.filter(x=>x.d===t);
-  const co=S.cohort.filter(x=>inScope(x.wh));
+  const co=S.cohort.filter(x=>inScope(x.wh)&&x.cohort<=t);   // 不含当天（进行中）
+  const ingN=sum(S.cohort.filter(x=>inScope(x.wh)&&x.cohort>t),'open_now');
   const openNow=sum(co,'open_now'), uspsOk=sum(co,'usps_scanned');
   const old=co.filter(x=>x.cohort<=addDays(t,-3));
   const oldOpen=sum(old,'open_now')-sum(old,'usps_scanned');
   const k=[
-    ['当前未清（ISC）',fmt(openNow),'导出时仍未揽收',true],
+    ['当前未清（ISC）',fmt(openNow),'导出时仍未揽收'+(ingN?`（另有当天进行中 ${fmt(ingN)} 单）`:''),true],
     ['USPS 核实后未清',fmt(openNow-uspsOk),`官网已扫 ${fmt(uspsOk)} 单视为已清`,true],
     ['超过 3 天未清',fmt(oldOpen),`目标ASCAN ≤ ${md(addDays(t,-3))}，USPS 核实后`,oldOpen>0],
     [`${md(t)} 新增 backlog`,fmt(sum(last,'new_backlog')),`目标量 ${fmt(sum(last,'target_qty'))}`],
     [`${md(t)} 按时率`,pf(sum(last,'target_qty')?100*sum(last,'ontime_qty')/sum(last,'target_qty'):null),''],
-    ['区间按时率',pf(sum(rng,'target_qty')?100*sum(rng,'ontime_qty')/sum(rng,'target_qty'):null),`${md(from)}–${md(to)} · ${fmt(sum(rng,'target_qty'))} 单`]];
+    ['区间按时率',pf(sum(rng,'target_qty')?100*sum(rng,'ontime_qty')/sum(rng,'target_qty'):null),`${md(from)}–${md(to<t?to:t)} · ${fmt(sum(rng,'target_qty'))} 单`]];
   $('kpis').innerHTML=k.map(x=>`<div class="card kpi${x[3]?' red':''}"><small>${x[0]}</small><b>${x[1]}</b><i>${x[2]}</i></div>`).join('');
 }
 
 function renderMatrix(){
   const t=S.run.data_through, from=S.f.from, to=S.f.to;
-  const cohorts=dayList(from,to), obs=dayList(from,t);
+  const cohorts=dayList(from,to), obs=dayList(from,S.last);
   const m=agg(S.matrix,x=>x.cohort+'|'+x.obs,x=>x.remaining);
   const co=agg(S.cohort,x=>x.cohort,x=>x.open_now), cu=agg(S.cohort,x=>x.cohort,x=>x.open_now-x.usps_scanned);
   const tq=agg(S.daily,x=>x.d,x=>x.target_qty);
   const cell=(v,cls)=>`<td class="${cls||''}">${v?fmt(v):''}</td>`;
-  let h='<table class="mtx"><thead><tr><th class="rowh">查看日 \\ 产生日</th>'+cohorts.map(c=>`<th title="目标量 ${fmt(tq.get(c)||0)}">${md(c)}<br><span class="hint">${wd(c)}</span></th>`).join('')+'<th class="tot">当日总 backlog</th></tr></thead><tbody>';
+  let h='<table class="mtx"><thead><tr><th class="rowh">查看日 \\ 产生日</th>'+cohorts.map(c=>`<th title="目标量 ${fmt(tq.get(c)||0)}">${md(c)}<br><span class="hint">${wd(c)}${ing(c)}</span></th>`).join('')+'<th class="tot">当日总 backlog</th></tr></thead><tbody>';
   for(const o of obs){
     let tot=0; for(const c of cohorts){ if(c<=o) tot+=m.get(c+'|'+o)||0; }
     // 合计含区间之前产生、仍未清的批次
     let totAll=0; for(const [k,v] of m){const [c,oo]=k.split('|'); if(oo===o&&c<=o) totAll+=v;}
-    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}</span></td>`+cohorts.map(c=>c>o?'<td></td>':cell(m.get(c+'|'+o)||0,c===o?'dg':'')).join('')+`<td class="tot">${fmt(totAll)}</td></tr>`;
+    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}${ing(o)}</span></td>`+cohorts.map(c=>c>o?'<td></td>':cell(m.get(c+'|'+o)||0,c===o?'dg':'')).join('')+`<td class="tot">${fmt(totAll)}</td></tr>`;
   }
   const sumNow=[...co.entries()].reduce((a,[c,v])=>a+v,0), sumU=[...cu.entries()].reduce((a,[c,v])=>a+v,0);
   h+=`<tr class="now"><td class="rowh">导出时（ISC）</td>`+cohorts.map(c=>cell(co.get(c)||0)).join('')+`<td class="tot">${fmt(sumNow)}</td></tr>`;
@@ -252,20 +255,20 @@ function renderMatrix(){
 function renderCmp(){
   const t=S.run.data_through, from=S.f.from, to=S.f.to, days=dayList(from,to), mode=S.cmp;
   const by=new Map(); for(const x of S.daily){ if(!by.has(x.wh)) by.set(x.wh,new Map()); by.get(x.wh).set(x.d,x); }
-  const coBy=new Map(); for(const x of S.cohort){ const a=coBy.get(x.wh)||{open:0,u:0,old:0}; a.open+=x.open_now; a.u+=x.usps_scanned; if(x.cohort<=addDays(t,-3)) a.old+=x.open_now-x.usps_scanned; coBy.set(x.wh,a); }
-  const val=(r)=>!r?null:mode==='total'?r.total_backlog:mode==='new'?r.new_backlog:(r.target_qty?100*r.ontime_qty/r.target_qty:null);
+  const coBy=new Map(); for(const x of S.cohort){ if(x.cohort>t) continue; const a=coBy.get(x.wh)||{open:0,u:0,old:0}; a.open+=x.open_now; a.u+=x.usps_scanned; if(x.cohort<=addDays(t,-3)) a.old+=x.open_now-x.usps_scanned; coBy.set(x.wh,a); }
+  const val=(r)=>!r?null:mode==='total'?r.total_backlog:mode==='new'?r.new_backlog:(r.target_qty&&r.d<=t?100*r.ontime_qty/r.target_qty:null);
   const show=(v)=>v==null?'':mode==='rate'?pf(v):(v?fmt(v):'');
   const rc=(v)=>mode!=='rate'||v==null?'':v>=95?'r-good':v>=85?'r-warn':'r-bad';
-  let h='<table><thead><tr><th>仓库</th><th>区域</th><th class="num">区间目标量</th><th class="num">区间按时率</th><th class="num">当前未清</th><th class="num">USPS 核实后</th><th class="num">超 3 天</th>'+days.map(d=>`<th class="num bl">${md(d)}</th>`).join('')+'</tr></thead><tbody>';
+  let h='<table><thead><tr><th>仓库</th><th>区域</th><th class="num">区间目标量</th><th class="num">区间按时率</th><th class="num">当前未清</th><th class="num">USPS 核实后</th><th class="num">超 3 天</th>'+days.map(d=>`<th class="num bl">${md(d)}${ing(d)}</th>`).join('')+'</tr></thead><tbody>';
   const rows=WH.map(w=>w[0]).filter(w=>by.has(w)||coBy.has(w));
   const tot={tq:0,ot:0,open:0,u:0,old:0,day:{}};
   for(const w of rows){
-    const m=by.get(w)||new Map(); let tq=0,ot=0; for(const d of days){const r=m.get(d); if(r){tq+=r.target_qty;ot+=r.ontime_qty; const k=tot.day[d]||(tot.day[d]={t:0,n:0,tq:0,ot:0}); k.t+=r.total_backlog;k.n+=r.new_backlog;k.tq+=r.target_qty;k.ot+=r.ontime_qty;}}
+    const m=by.get(w)||new Map(); let tq=0,ot=0; for(const d of days){const r=m.get(d); if(r){if(d<=t){tq+=r.target_qty;ot+=r.ontime_qty;} const k=tot.day[d]||(tot.day[d]={t:0,n:0,tq:0,ot:0}); k.t+=r.total_backlog;k.n+=r.new_backlog;k.tq+=r.target_qty;k.ot+=r.ontime_qty;}}
     const c=coBy.get(w)||{open:0,u:0,old:0}; tot.tq+=tq;tot.ot+=ot;tot.open+=c.open;tot.u+=c.u;tot.old+=c.old;
     const rate=tq?100*ot/tq:null;
     h+=`<tr class="click${S.f.wh===w?' red':''}" data-wh="${w}"><td><b>${esc(WHN[w])}</b></td><td>${REG[w]}</td><td class="num">${fmt(tq)}</td><td class="num ${rate==null?'':rate>=95?'r-good':rate>=85?'r-warn':'r-bad'}">${pf(rate)}</td><td class="num">${fmt(c.open)}</td><td class="num">${fmt(c.open-c.u)}</td><td class="num ${c.old?'r-bad':''}">${fmt(c.old)}</td>`+days.map(d=>{const v=val(m.get(d));return `<td class="num bl ${rc(v)}">${show(v)}</td>`;}).join('')+'</tr>';
   }
-  const tv=d=>{const k=tot.day[d]; if(!k) return null; return mode==='total'?k.t:mode==='new'?k.n:(k.tq?100*k.ot/k.tq:null);};
+  const tv=d=>{const k=tot.day[d]; if(!k) return null; return mode==='total'?k.t:mode==='new'?k.n:(k.tq&&d<=t?100*k.ot/k.tq:null);};
   h+=`<tr class="total"><td>合计（全部自营仓）</td><td></td><td class="num">${fmt(tot.tq)}</td><td class="num">${pf(tot.tq?100*tot.ot/tot.tq:null)}</td><td class="num">${fmt(tot.open)}</td><td class="num">${fmt(tot.open-tot.u)}</td><td class="num">${fmt(tot.old)}</td>`+days.map(d=>`<td class="num bl">${show(tv(d))}</td>`).join('')+'</tr>';
   $('cmpTbl').innerHTML=h+'</tbody></table>';
 }
@@ -311,7 +314,7 @@ opts();
 $('fWh').onchange=e=>{S.f.wh=e.target.value;render();};
 $('fFrom').onchange=e=>{S.f.from=e.target.value;render();};
 $('fTo').onchange=e=>{S.f.to=e.target.value;render();};
-$('quick').onclick=e=>{const b=e.target.closest('button'); if(!b||!S.run) return; const t=S.run.data_through;
+$('quick').onclick=e=>{const b=e.target.closest('button'); if(!b||!S.run) return; const t=S.last;
   S.f.to=t; S.f.from=b.dataset.q==='all'?'2026-11-20':addDays(t,-(+b.dataset.q-1));
   $('fFrom').value=S.f.from; $('fTo').value=S.f.to; render();};
 $('cmpSeg').onclick=e=>{const b=e.target.closest('button'); if(!b) return; S.cmp=b.dataset.m; [...$('cmpSeg').children].forEach(x=>x.classList.toggle('on',x===b)); renderCmp();};
@@ -369,7 +372,7 @@ async function xlsxOut(sec){
   var r2=pk.map(function(x){return {'包裹单号':x.pkg_no,'仓库':wn(x.wh),'仓库代码':x.wh,'发货容器':x.container||'','交接时间':x.handover_at||'','目标ASCAN':x.target_ascan,'超过3天':x.target_ascan<=lim?'是':'否','ISC prescan':x.prescan_at||'','客户':x.customer||'','USPS 官网状态':UST[x.usps_status]||x.usps_status||'','USPS 首次实物扫描':x.usps_time||'','USPS 最新事件':x.usps_event||''};});
   var r3=[['USPS Backlog 明细导出'],['范围',whName()],['ISC',$('runInfo').textContent.replace(/\s+/g,' ').trim()],
     ['容器汇总','目标ASCAN ≤ '+lim+' 且导出时仍未揽收的单，按发货容器汇总（同页面）'],
-    ['包裹明细','导出时 ISC 仍未揽收的全部 backlog 单（目标ASCAN ≤ '+S.run.data_through+'），含 USPS 官网逐单核查结果'],
+    ['包裹明细','导出时 ISC 仍未揽收的全部 backlog 单（目标ASCAN ≤ '+S.last+'），含 USPS 官网逐单核查结果'],
     ['USPS 状态','USPS 未收货 = 官网只有面单信息；已交接未受理 = Shipment Received, Acceptance Pending；USPS 已扫 = 官网已有实物扫描，ISC 尚未回传'],
     ['导出时间',new Date().toLocaleString('zh-CN',{timeZone:'America/Los_Angeles'})+' PT']];
   var wb=XLSX.utils.book_new();
@@ -416,24 +419,30 @@ var BLCORE = (function () {
   function addDays(d, n) { var x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
   function dayList(a, b) { var r = []; for (var d = a; d <= b; d = addDays(d, 1)) r.push(d); return r; }
   function inc(m, k, v) { m.set(k, (m.get(k) || 0) + (v == null ? 1 : v)); }
+  function wkShift(t) { if (!t) return t; var w = new Date(t + 'T12:00:00Z').getUTCDay(); return w === 6 ? addDays(t, 2) : w === 0 ? addDays(t, 1) : t; }   // 周六 +2、周日 +1 → 周一
 
-  function base(rowsIn, through) {
+  function base(rowsIn, through, upto) {
+    upto = upto || through; // upto = 当天（进行中），through = 最近一个完整日
     var seen = new Set(), d = [];
     for (var i = 0; i < rowsIn.length; i++) {
       var r = rowsIn[i]; if (!r.pkg || seen.has(r.pkg)) continue; seen.add(r.pkg);
-      d.push({ pkg: r.pkg, wh: r.wh, t: (r.t || '').slice(0, 10), at: r.at || '', ok: r.ok || '', ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
-        ad: (r.at || '').slice(0, 10), hd: (r.ho || '').slice(0, 10) });
+      // 周末顺延（12/15 用户）：不管 ISC 哪一版，目标日在周六 / 周日的一律算到下周一（与 Last Mile 报表一致）；
+      // 被顺延的单按顺延后的目标日重新判定是否及时：揽收日 ≤ 周一 = 按时；周一过了还没揽收 = 超时；还没到周一 = 待定
+      var t0 = (r.t || '').slice(0, 10), t = wkShift(t0), ad = (r.at || '').slice(0, 10), ok = r.ok || '';
+      if (t !== t0) ok = ad ? (ad <= t ? '是' : '否') : (t < upto ? '否' : '');
+      d.push({ pkg: r.pkg, wh: r.wh, t: t, t_isc: t0, at: r.at || '', ok: ok, ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
+        ad: ad, hd: (r.ho || '').slice(0, 10) });
     }
-    var due = d.filter(function (x) { return x.t && x.t <= through; });
+    var due = d.filter(function (x) { return x.t && x.t <= upto; });
     var late = due.filter(function (x) { return x.ok === '否'; });
     var t0 = due.reduce(function (m, x) { return x.t < m ? x.t : m; }, through);
-    var days = dayList(t0, through);
+    var days = dayList(t0, upto);
     var open = late.filter(function (x) { return !x.at; });
-    return { d: d, due: due, late: late, days: days, open: open, through: through };
+    return { d: d, due: due, late: late, days: days, open: open, through: through, upto: upto };
   }
 
   function tables(B, usps) {
-    var d = B.d, due = B.due, late = B.late, days = B.days, through = B.through;
+    var d = B.d, due = B.due, late = B.late, days = B.days, through = B.through, upto = B.upto || through;
     usps = usps || new Map();
     // bl_matrix
     var lg = new Map();
@@ -454,7 +463,7 @@ var BLCORE = (function () {
     var keys = new Set([].concat(Array.from(tq.keys()), Array.from(tb.keys()), Array.from(ob.keys())));
     var daily = [];
     keys.forEach(function (k) {
-      var p = k.split('|'); if (p[1] < days[0] || p[1] > through) return;
+      var p = k.split('|'); if (p[1] < days[0] || p[1] > upto) return;
       daily.push({ wh: p[0], d: p[1], target_qty: tq.get(k) || 0, ontime_qty: ot.get(k) || 0, new_backlog: nb.get(k) || 0, total_backlog: tb.get(k) || 0, outbound_qty: ob.get(k) || 0 });
     });
     // USPS 状态
@@ -500,7 +509,7 @@ var BLCORE = (function () {
 
   // ISC 目标ASCAN 口径：大仓 11/26（感恩节）有目标单 → 不顺延，否则顺延
   function iscVersion(B) {
-    var n = B.d.filter(function (x) { return x.wh === 'EWR-LG-1-US' && x.t === '2026-11-26'; }).length;
+    var n = B.d.filter(function (x) { return x.wh === 'EWR-LG-1-US' && x.t_isc === '2026-11-26'; }).length;
     return n > 0 ? '不顺延' : '顺延';
   }
   return { base: base, tables: tables, iscVersion: iscVersion, addDays: addDays };
@@ -676,15 +685,26 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
       if (rows.length !== m.n) return fail('ISC 数据传输不完整：' + rows.length + '/' + m.n);
       var through = BLCORE.addDays(todayPT(), -1);
       var objs = rows.map(function (r) { return { pkg: r[0], wh: r[1], t: r[2], at: r[3], ok: r[4], ho: r[5], ct: r[6], pre: r[7], cust: r[8] }; });
-      base = BLCORE.base(objs, through);
+      base = BLCORE.base(objs, through, todayPT());
       BLU.counts = { rows: base.d.length, due: base.due.length, late: base.late.length, open: base.open.length };
-      log('ISC 完成：' + base.d.length + ' 单；到期 ' + base.due.length + '，backlog ' + base.late.length + '，仍未揽收 ' + base.open.length);
+      log('ISC 完成：' + base.d.length + ' 单；到期（含当天） ' + base.due.length + '，backlog ' + base.late.length + '，仍未揽收 ' + base.open.length);
       nums = []; byNum = new Map();
-      base.open.forEach(function (x) { var n = x.pkg.replace(/\D/g, '').slice(-22); nums.push(n); byNum.set(n, x.pkg); });
-      expect = nums.length;
-      if (!nums.length) return finish();
-      setStage('等待 USPS 页面'); log('转到 USPS 官网…');
-      W.location.href = USPS_URL;
+      (async function () {   // 省时间：当天（进行中）的单不去官网核对；上次官网已扫（A）的直接沿用，不再核对
+        var prevA = new Map();
+        try { (await fetchAll('bl_open_pkg', 'pkg_no')).forEach(function (x) { if (x.usps_status === 'A') prevA.set(x.pkg_no, x); }); } catch (err) {}
+        var reuse = 0, today = 0;
+        base.open.forEach(function (x) {
+          if (x.t > through) { today++; return; }
+          var pa = prevA.get(x.pkg);
+          if (pa) { usps.set(x.pkg, { s: 'A', time: pa.usps_time || null, ev: pa.usps_event || null }); reuse++; return; }
+          var n = x.pkg.replace(/\D/g, '').slice(-22); nums.push(n); byNum.set(n, x.pkg);
+        });
+        log('官网核对 ' + nums.length + ' 单（当天进行中 ' + today + ' 单不核对；上次官网已扫 ' + reuse + ' 单直接沿用）');
+        expect = nums.length;
+        if (!nums.length) return finish();
+        setStage('等待 USPS 页面'); log('转到 USPS 官网…');
+        W.location.href = USPS_URL;
+      })();
     }
     else if (m.type === 'bl_usps_res') {
       m.res.forEach(function (r) { var p = byNum.get(r[0]); if (p) usps.set(p, { s: r[1] === 'X' ? null : r[1], time: r[2] || null, ev: r[3] || null }); });
@@ -752,9 +772,11 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
     log('已打开 USPS 工作窗口（只核对 USPS，不拉 ISC）。等待连接（需要在工作窗口执行握手脚本 BL_HELLO）…');
     try {
       var pk = await fetchAll('bl_open_pkg', 'pkg_no');
-      pk.forEach(function (x) { var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
+      var thr = S.run && S.run.data_through, skipT = 0, skipA = 0;   // 省时间：当天（进行中）的、上次官网已扫的不再核对
+      pk.forEach(function (x) { if (thr && x.target_ascan > thr) { skipT++; return; } if (x.usps_status === 'A') { skipA++; return; } var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
+      log('跳过：当天进行中 ' + skipT + ' 单、上次官网已扫 ' + skipA + ' 单');
     } catch (err) { return fail('读取未揽收单失败：' + (err && err.message || err)); }
-    log('看板里现有未揽收 ' + nums.length + ' 单');
+    log('需要官网核对 ' + nums.length + ' 单');
     if (!nums.length) { try { W.close(); } catch (err) {} BLU.done = true; setStage('完成'); log('没有未揽收的单，不需要核对'); btnsOn(); return; }
     setStage('等待 USPS 页面');
     if (helloWaiting) sendUsps();
