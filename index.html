@@ -778,7 +778,8 @@ const CARRIER_ORDER = ['USPS','UPS','FedEx Ground','FedEx Express','DHL','GOFO',
 const HO_COMBOS = new Set(['ONT-LG-4-US|Amazon Shipping','EWR-LG-1-US|Amazon Shipping','EWR-LG-5-US|FedEx Ground']);
 // ATL2：11/30 起容器交接为主（iWMS 绑车号），没绑车号时按现场填报并标注；FedEx 不做交接，仍按出库扫描表
 const HO_SINCE = new Map([...['UPS','Speedx','GOFO','UNIUNI','DHL','USPS'].map(c=>['ATL-SM-2-US|'+c,'2026-11-30']),
-  ...['FedEx Ground','UPS','USPS'].map(c=>['ONT-LG-4-US|'+c,'2026-12-02'])]);   // LAX4：12/2 起 FedEx / UPS / USPS 也按交接绑车
+  ...['FedEx Ground','UPS','USPS'].map(c=>['ONT-LG-4-US|'+c,'2026-12-02']),
+  ...['UPS','FedEx Ground','USPS'].map(c=>['EWR-LG-1-US|'+c,'2026-12-10'])]);   // NJ1：12/10 起部分绑车（每天×服务商：绑了车按交接，没绑按填报）   // LAX4：12/2 起 FedEx / UPS / USPS 也按交接绑车
 for(const k of HO_SINCE.keys()) HO_COMBOS.add(k);
 const NO_PEAK_FC = new Set(['Amazon Shipping']);   // 大促预测表里没有的服务商：不计入大促累计 / 图表
 const REGIONS = [['ALL','全部'],['LA','洛杉矶'],['NJ','新泽西'],['ATL','亚特兰大'],['HOU','休斯敦'],['LAS','拉斯维加斯']];
