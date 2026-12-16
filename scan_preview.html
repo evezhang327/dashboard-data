@@ -170,7 +170,7 @@ async function fetchAll(q){
 async function loadDaily(){
   S.rows=await fetchAll(()=>sb.from('scan_daily').select('*').gte('pack_date',S.f.from).lte('pack_date',S.f.to));
   // 妥投完成率（目标日 + 14 天内妥投）：数据库函数 scan_final 按 打包日 × 仓 × 服务商 汇总，含已归档的包裹
-  try{ const {data,error}=await sb.rpc('scan_final',{p_from:S.f.from,p_to:S.f.to}); if(error) throw error;
+  try{ const data=await fetchAll(()=>sb.rpc('scan_final',{p_from:S.f.from,p_to:S.f.to}));   // 一次最多返回 1000 行 → 分页取
     const ix={}; S.rows.forEach(r=>ix[r.pack_date+'|'+r.wh+'|'+r.carrier]=r);
     (data||[]).forEach(f=>{ const r=ix[f.pack_date+'|'+f.wh+'|'+f.carrier]; if(r) ['f_ho','f_ok','f_bad','fa_ho','fa_ok','fa_bad','f_undl'].forEach(c=>r[c]=f[c]); });
   }catch(e){ console.warn('scan_final',e); }
