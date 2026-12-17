@@ -127,7 +127,7 @@ tr.red td{background:#fbeaea}
   <div class="kpis bl" id="kpis"></div>
 
   <section class="card panel">
-    <div class="ph"><h2>清理矩阵</h2><span class="hint">列 = backlog 产生日（目标ASCAN），行 = 查看日；往下看一列 = 这批每天结束时还剩多少没揽收；今天（进行中）这行 = 扣掉 USPS 官网已扫后还剩的，白天点「刷新（核对 USPS）」会更新。绿色 = 当天新增；0 = 已清完；空白 = 这批没有 backlog</span></div>
+    <div class="ph"><h2>清理矩阵</h2><span class="hint">列 = backlog 产生日（目标ASCAN），行 = 查看日；往下看一列 = 这批每天结束时还剩多少没揽收（按 ISC）；最下面「USPS 核实后」= 扣掉 USPS 官网已扫的，可和 ISC 对比，白天点「刷新（核对 USPS）」会更新。绿色 = 当天新增；0 = 已清完；空白 = 这批没有 backlog</span></div>
     <div class="tbl-wrap" id="mxTbl"></div>
   </section>
 
@@ -267,17 +267,17 @@ function renderMatrix(){
   const tq=agg(S.daily,x=>x.d,x=>x.target_qty);
   const nb=agg(S.daily,x=>x.d,x=>x.new_backlog);   // 有 backlog 的批次：清完显示 0（12/17 用户）
   const cell=(v,cls,z)=>`<td class="${cls||''}">${v?fmt(v):(z?'<span class="hint">0</span>':'')}</td>`;
-  const todayRow=S.last>t?S.last:null;   // 今天（进行中）这行按 USPS 官网核实后显示，白天点「刷新（核对 USPS）」会跟着降
+
   let h='<table class="mtx"><thead><tr><th class="rowh">查看日 \\ 产生日</th>'+cohorts.map(c=>`<th title="目标量 ${fmt(tq.get(c)||0)}">${md(c)}<br><span class="hint">${wd(c)}${ing(c)}</span></th>`).join('')+'<th class="tot">当日总 backlog</th></tr></thead><tbody>';
   for(const o of obs){
     let tot=0; for(const c of cohorts){ if(c<=o) tot+=m.get(c+'|'+o)||0; }
     // 合计含区间之前产生、仍未清的批次
     let totAll=0; for(const [k,v] of m){const [c,oo]=k.split('|'); if(oo===o&&c<=o) totAll+=v;}
-    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}${ing(o)}${o===todayRow?' · USPS 核实后':''}</span></td>`+cohorts.map(c=>{ if(c>o) return '<td></td>'; const v=(o===todayRow&&cu.has(c))?cu.get(c):(m.get(c+'|'+o)||0); return cell(v,c===o?'dg':'',(nb.get(c)||0)>0); }).join('')+`<td class="tot">${fmt(o===todayRow?[...cu.entries()].filter(([c])=>c<=o).reduce((a,[c,v])=>a+v,0)+[...m.entries()].filter(([k])=>{const [c,oo]=k.split('|');return oo===o&&c<=o&&!cu.has(c);}).reduce((a,[k,v])=>a+v,0):totAll)}</td></tr>`;
+    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}${ing(o)}</span></td>`+cohorts.map(c=>c>o?'<td></td>':cell(m.get(c+'|'+o)||0,c===o?'dg':'',(nb.get(c)||0)>0)).join('')+`<td class="tot">${fmt(totAll)}</td></tr>`;
   }
   const sumNow=[...co.entries()].reduce((a,[c,v])=>a+v,0), sumU=[...cu.entries()].reduce((a,[c,v])=>a+v,0);
   h+=`<tr class="now"><td class="rowh">导出时（ISC）</td>`+cohorts.map(c=>cell(co.get(c)||0)).join('')+`<td class="tot">${fmt(sumNow)}</td></tr>`;
-  if(!todayRow) h+=`<tr class="usps"><td class="rowh">USPS 核实后</td>`+cohorts.map(c=>cell(cu.get(c)||0)).join('')+`<td class="tot">${fmt(sumU)}</td></tr>`;
+  h+=`<tr class="usps"><td class="rowh">USPS 核实后</td>`+cohorts.map(c=>cell(cu.get(c)||0)).join('')+`<td class="tot">${fmt(sumU)}</td></tr>`;
   $('mxTbl').innerHTML=h+'</tbody></table>';
 }
 
