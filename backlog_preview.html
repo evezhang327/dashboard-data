@@ -127,7 +127,7 @@ tr.red td{background:#fbeaea}
   <div class="kpis bl" id="kpis"></div>
 
   <section class="card panel">
-    <div class="ph"><h2>清理矩阵</h2><span class="hint">列 = backlog 产生日（目标ASCAN），行 = 查看日；往下看一列 = 这批每天结束时还剩多少没揽收。绿色 = 当天新增；空白 = 0 / 无数据</span></div>
+    <div class="ph"><h2>清理矩阵</h2><span class="hint">列 = backlog 产生日（目标ASCAN），行 = 查看日；往下看一列 = 这批每天结束时还剩多少没揽收；今天（进行中）这行 = 扣掉 USPS 官网已扫后还剩的，白天点「刷新（核对 USPS）」会更新。绿色 = 当天新增；0 = 已清完；空白 = 这批没有 backlog</span></div>
     <div class="tbl-wrap" id="mxTbl"></div>
   </section>
 
@@ -265,17 +265,19 @@ function renderMatrix(){
   const m=agg(S.matrix,x=>x.cohort+'|'+x.obs,x=>x.remaining);
   const co=agg(S.cohort,x=>x.cohort,x=>x.open_now), cu=agg(S.cohort,x=>x.cohort,x=>x.open_now-x.usps_scanned);
   const tq=agg(S.daily,x=>x.d,x=>x.target_qty);
-  const cell=(v,cls)=>`<td class="${cls||''}">${v?fmt(v):''}</td>`;
+  const nb=agg(S.daily,x=>x.d,x=>x.new_backlog);   // 有 backlog 的批次：清完显示 0（12/17 用户）
+  const cell=(v,cls,z)=>`<td class="${cls||''}">${v?fmt(v):(z?'<span class="hint">0</span>':'')}</td>`;
+  const todayRow=S.last>t?S.last:null;   // 今天（进行中）这行按 USPS 官网核实后显示，白天点「刷新（核对 USPS）」会跟着降
   let h='<table class="mtx"><thead><tr><th class="rowh">查看日 \\ 产生日</th>'+cohorts.map(c=>`<th title="目标量 ${fmt(tq.get(c)||0)}">${md(c)}<br><span class="hint">${wd(c)}${ing(c)}</span></th>`).join('')+'<th class="tot">当日总 backlog</th></tr></thead><tbody>';
   for(const o of obs){
     let tot=0; for(const c of cohorts){ if(c<=o) tot+=m.get(c+'|'+o)||0; }
     // 合计含区间之前产生、仍未清的批次
     let totAll=0; for(const [k,v] of m){const [c,oo]=k.split('|'); if(oo===o&&c<=o) totAll+=v;}
-    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}${ing(o)}</span></td>`+cohorts.map(c=>c>o?'<td></td>':cell(m.get(c+'|'+o)||0,c===o?'dg':'')).join('')+`<td class="tot">${fmt(totAll)}</td></tr>`;
+    h+=`<tr><td class="rowh">${md(o)} <span class="hint">${wd(o)}${ing(o)}${o===todayRow?' · USPS 核实后':''}</span></td>`+cohorts.map(c=>{ if(c>o) return '<td></td>'; const v=(o===todayRow&&cu.has(c))?cu.get(c):(m.get(c+'|'+o)||0); return cell(v,c===o?'dg':'',(nb.get(c)||0)>0); }).join('')+`<td class="tot">${fmt(o===todayRow?[...cu.entries()].filter(([c])=>c<=o).reduce((a,[c,v])=>a+v,0)+[...m.entries()].filter(([k])=>{const [c,oo]=k.split('|');return oo===o&&c<=o&&!cu.has(c);}).reduce((a,[k,v])=>a+v,0):totAll)}</td></tr>`;
   }
   const sumNow=[...co.entries()].reduce((a,[c,v])=>a+v,0), sumU=[...cu.entries()].reduce((a,[c,v])=>a+v,0);
   h+=`<tr class="now"><td class="rowh">导出时（ISC）</td>`+cohorts.map(c=>cell(co.get(c)||0)).join('')+`<td class="tot">${fmt(sumNow)}</td></tr>`;
-  h+=`<tr class="usps"><td class="rowh">USPS 核实后</td>`+cohorts.map(c=>cell(cu.get(c)||0)).join('')+`<td class="tot">${fmt(sumU)}</td></tr>`;
+  if(!todayRow) h+=`<tr class="usps"><td class="rowh">USPS 核实后</td>`+cohorts.map(c=>cell(cu.get(c)||0)).join('')+`<td class="tot">${fmt(sumU)}</td></tr>`;
   $('mxTbl').innerHTML=h+'</tbody></table>';
 }
 
@@ -488,6 +490,8 @@ var BLCORE = (function () {
       if (t !== t0) ok = ad ? (ad <= t ? '是' : '否') : (t < upto ? '否' : '');
       // ISC「揽收是否及时」还是空（ISC 还没下结论）但目标日已过：按揽收日自己判，没揽收 = 超时（12/17：HOU 79 单空值被漏算）
       else if (!ok && t && t <= through) ok = ad ? (ad <= t ? '是' : '否') : '否';
+      // 当天到期（进行中）ISC 还没下结论的：已揽收 = 按时；还没揽收 = 先算未清（12/17 用户：当天剩下没扫的也要去 USPS 核对）
+      else if (!ok && t && t === upto && t > through) ok = ad ? '是' : '否';
       d.push({ pkg: r.pkg, wh: r.wh, t: t, t_isc: t0, at: r.at || '', ok: ok, ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
         ad: ad, hd: (r.ho || '').slice(0, 10) });
     }
@@ -758,12 +762,12 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
         try { (await fetchAll('bl_open_pkg', 'pkg_no')).forEach(function (x) { if (x.usps_status === 'A') prevA.set(x.pkg_no, x); }); } catch (err) {}
         var reuse = 0, today = 0;
         base.open.forEach(function (x) {
-          if (x.t > through) { today++; return; }
+          if (x.t > through) today++;   // 12/17 起当天进行中的也去官网核对
           var pa = prevA.get(x.pkg);
           if (pa) { usps.set(x.pkg, { s: 'A', time: pa.usps_time || null, ev: pa.usps_event || null }); reuse++; return; }
           var n = x.pkg.replace(/\D/g, '').slice(-22); nums.push(n); byNum.set(n, x.pkg);
         });
-        log('官网核对 ' + nums.length + ' 单（当天进行中 ' + today + ' 单不核对；上次官网已扫 ' + reuse + ' 单直接沿用）');
+        log('官网核对 ' + nums.length + ' 单（含当天进行中 ' + today + ' 单；上次官网已扫 ' + reuse + ' 单直接沿用）');
         expect = nums.length;
         if (!nums.length) return finish();
         setStage('等待 USPS 页面'); log('转到 USPS 官网…');
@@ -837,8 +841,8 @@ var BLU = { stage: 'idle', log: [], error: null, done: false, t0: null, counts: 
     try {
       var pk = await fetchAll('bl_open_pkg', 'pkg_no');
       var thr = S.run && S.run.data_through, skipT = 0, skipA = 0;   // 省时间：当天（进行中）的、上次官网已扫的不再核对
-      pk.forEach(function (x) { if (thr && x.target_ascan > thr) { skipT++; return; } if (x.usps_status === 'A') { skipA++; return; } var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
-      log('跳过：当天进行中 ' + skipT + ' 单、上次官网已扫 ' + skipA + ' 单');
+      pk.forEach(function (x) { if (thr && x.target_ascan > thr) skipT++; if (x.usps_status === 'A') { skipA++; return; } var n = String(x.pkg_no || '').replace(/\D/g, '').slice(-22); if (!n) return; nums.push(n); byNum.set(n, x.pkg_no); });
+      log('含当天进行中 ' + skipT + ' 单；跳过上次官网已扫 ' + skipA + ' 单');
     } catch (err) { return fail('读取未揽收单失败：' + (err && err.message || err)); }
     log('需要官网核对 ' + nums.length + ' 单');
     if (!nums.length) { try { W.close(); } catch (err) {} BLU.done = true; setStage('完成'); log('没有未揽收的单，不需要核对'); btnsOn(); return; }
