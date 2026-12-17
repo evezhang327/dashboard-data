@@ -430,6 +430,8 @@ var BLCORE = (function () {
       // 被顺延的单按顺延后的目标日重新判定是否及时：揽收日 ≤ 周一 = 按时；周一过了还没揽收 = 超时；还没到周一 = 待定
       var t0 = (r.t || '').slice(0, 10), t = wkShift(t0), ad = (r.at || '').slice(0, 10), ok = r.ok || '';
       if (t !== t0) ok = ad ? (ad <= t ? '是' : '否') : (t < upto ? '否' : '');
+      // ISC「揽收是否及时」还是空（ISC 还没下结论）但目标日已过：按揽收日自己判，没揽收 = 超时（12/17：HOU 79 单空值被漏算）
+      else if (!ok && t && t <= through) ok = ad ? (ad <= t ? '是' : '否') : '否';
       d.push({ pkg: r.pkg, wh: r.wh, t: t, t_isc: t0, at: r.at || '', ok: ok, ho: r.ho || '', ct: r.ct || '', pre: r.pre || '', cust: r.cust || '',
         ad: ad, hd: (r.ho || '').slice(0, 10) });
     }
