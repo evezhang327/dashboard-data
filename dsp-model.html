@@ -103,7 +103,7 @@ body{margin:0;background:#f7f6f2}
   </div>
 
   <section class="lp-card" id="pick-card" data-embeddable>
-    <div class="lp-ctrl" style="margin-bottom:0"><label class="lp-field" style="flex-direction:row;align-items:center;gap:var(--cds-gap-sm);font-size:var(--cds-font-size-body)"><span>每天单数</span><input class="lp-in" style="width:7em" type="number" min="1" max="500" step="1" data-p="vol"></label>
+    <div class="lp-ctrl" style="margin-bottom:0"><label class="lp-field" style="flex-direction:row;align-items:center;gap:var(--cds-gap-sm);font-size:var(--cds-font-size-body)"><span>每天单数</span><input class="lp-in" style="width:7em" type="number" min="1" max="5000" step="1" data-p="vol"></label>
     <span>改这里，下面四个数字跟着变</span></div>
   </section>
 
@@ -208,7 +208,7 @@ body{margin:0;background:#f7f6f2}
   <div class="lp-steps" id="plan-params">
     <section class="lp-card lp-step" id="step-vol">
       <h2 class="lp-h"><span class="lp-num">1</span>每天多少单</h2>
-      <label class="lp-field"><span>每天单数</span><input class="lp-in lp-big" type="number" min="1" max="500" step="1" data-p="vol"></label>
+      <label class="lp-field"><span>每天单数</span><input class="lp-in lp-big" type="number" min="1" max="5000" step="1" data-p="vol"></label>
     </section>
 
     <section class="lp-card lp-step" id="step-cost">
@@ -1071,7 +1071,6 @@ body{margin:0;background:#f7f6f2}
   });
   function beOf(rows, cm, lh, rule){ const r = rows.find(d => d.成本模式 === cm && d.揽收车 === lh && d.规则 === rule && d.每天利润 >= 0); return r ? r.件数 : '500 件内不保本'; }
   window.__lpBeOf = beOf;
-  const alt = (rows, cm, lh, rule, N) => rows.find(d => d.成本模式 === cm && d.揽收车 === lh && d.规则 === rule && d.件数 === N);
   dash.calc('plancur', {
     title: '输入件数下的结果和保本件数',
     description: '按页面参数：当前司机成本模式下用和不用揽收车的保本件数、两种成本模式各自的保本件数，以及输入的每天件数下的派车方案、司机数、收入、成本、每天和每月利润、每件利润和利润率。',
@@ -1079,7 +1078,8 @@ body{margin:0;background:#f7f6f2}
     fn: (caps, bands, lines, curve, zips, whs, rows) => {
       if (!inputsOk(caps, bands, lines, curve) || !rows || !rows.length) return [];
       const prm = P(), cm = prm.cost === 'JD' ? 'JD' : 'DSP', M = window.__lpPlanModel(caps, bands, lines, curve, prm, cm, zips, whs), lh = prm.lh === '有';
-      const N = Math.max(1, Math.min(500, Math.round(prm.vol))), p = M.pick(N, lh, prm.rule), ms = M.modes(lh), lhs = lh ? '用' : '不用';
+      const N = Math.max(1, Math.min(5000, Math.round(prm.vol))), p = M.pick(N, lh, prm.rule), ms = M.modes(lh), lhs = lh ? '用' : '不用';
+      const om = cm === 'JD' ? 'DSP' : 'JD', a1 = window.__lpPlanModel(caps, bands, lines, curve, prm, om, zips, whs).pick(N, lh, prm.rule), a2 = M.pick(N, !lh, prm.rule);
       return [{货量: N, 成本模式: MODE_NAME[cm], 揽收车: lhs, 规则: prm.rule,
         保本件数_不用揽收: beOf(rows, MODE_NAME[cm], '不用', prm.rule), 保本件数_用揽收: beOf(rows, MODE_NAME[cm], '用', prm.rule),
         保本件数_DSP: beOf(rows, MODE_NAME.DSP, lhs, prm.rule), 保本件数_京东出车: beOf(rows, MODE_NAME.JD, lhs, prm.rule),
@@ -1087,10 +1087,10 @@ body{margin:0;background:#f7f6f2}
         揽收成本: p.lhCost, 其他成本: r2(p.otherCost), 每天利润: r2(p.profit),
         保本件数: beOf(rows, MODE_NAME[cm], lhs, prm.rule), 每天成本: r2(p.drvCost + p.lhCost + p.otherCost), 每件利润: r2(p.profit / N),
         利润率: Math.round(p.profit / p.rev * 1000) / 1000, 每月天数: prm.days, 每月利润: Math.round(p.profit * prm.days),
-        另一司机模式: MODE_NAME[cm === 'JD' ? 'DSP' : 'JD'], 另一司机模式利润: (alt(rows, MODE_NAME[cm === 'JD' ? 'DSP' : 'JD'], lhs, prm.rule, N) || {}).每天利润,
-        另一司机模式人数: (alt(rows, MODE_NAME[cm === 'JD' ? 'DSP' : 'JD'], lhs, prm.rule, N) || {}).司机数,
-        另一提货方式: lh ? '司机自己去仓提货' : '揽收车集中到 LAX4', 另一提货方式利润: (alt(rows, MODE_NAME[cm], lh ? '不用' : '用', prm.rule, N) || {}).每天利润,
-        另一提货方式人数: (alt(rows, MODE_NAME[cm], lh ? '不用' : '用', prm.rule, N) || {}).司机数}];
+        另一司机模式: MODE_NAME[om], 另一司机模式利润: r2(a1.profit),
+        另一司机模式人数: a1.veh,
+        另一提货方式: lh ? '司机自己去仓提货' : '揽收车集中到 LAX4', 另一提货方式利润: r2(a2.profit),
+        另一提货方式人数: a2.veh}];
     }
   });
   dash.calc('plandetail', {
@@ -1099,7 +1099,7 @@ body{margin:0;background:#f7f6f2}
     inputs: ['caps', 'bands', 'lines', 'capcurve', 'zips', 'warehouses'],
     fn: (caps, bands, lines, curve, zips, whs) => {
       if (!inputsOk(caps, bands, lines, curve)) return [];
-      const prm = P(), cm = prm.cost === 'JD' ? 'JD' : 'DSP', M = window.__lpPlanModel(caps, bands, lines, curve, prm, cm, zips, whs), N = Math.max(1, Math.min(500, Math.round(prm.vol)));
+      const prm = P(), cm = prm.cost === 'JD' ? 'JD' : 'DSP', M = window.__lpPlanModel(caps, bands, lines, curve, prm, cm, zips, whs), N = Math.max(1, Math.min(5000, Math.round(prm.vol)));
       const p = M.pick(N, prm.lh === '有', prm.rule);
       return p.lines.map(d => ({线路: d.线路, 件数: Math.round(d.件数 * 10) / 10, 司机数: d.司机数, 每车件数: Math.round(d.件数 / d.司机数 * 10) / 10, 每车产能: d.每车产能,
         每车工时: Math.round(d.每车工时 * 10) / 10, 每车里程: Math.round(d.每车里程), 工资: r2(d.工资), 油费: r2(d.油费), 司机成本: r2(d.司机成本)}));
@@ -1134,7 +1134,10 @@ body{margin:0;background:#f7f6f2}
   }
   document.querySelectorAll('[data-p]').forEach(el => el.addEventListener('change', () => {
     const k = el.dataset.p; let v = el.value;
-    if (el.tagName === 'INPUT') { v = Number(v); if (!el.validity.valid || !isFinite(v)) { syncControls(); return; } }
+    if (el.tagName === 'INPUT') { 
+      if (v !== '' && el.validity.rangeOverflow) el.value = v = el.max;
+      if (v === '' || !el.validity.valid) { const c = P()[k]; el.value = String(k === 'fuel_share' || k === 'flex' ? Math.round(c * 1000) / 10 : c); return; }
+      v = Number(v); }
     else if (k !== 'split' && k !== 'rule' && k !== 'base') v = Number(v);
     if (k === 'fuel_share' || k === 'flex') v = v / 100;
     dash.setParams({[k]: v});
@@ -1209,7 +1212,7 @@ body{margin:0;background:#f7f6f2}
       .call(g => g.select('.domain').remove()).call(g => g.selectAll('line').style('stroke', 'var(--cds-chart-grid)'));
     svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0)).style('stroke', 'var(--cds-chart-axis)').attr('stroke-width', 1.5);
     ser.forEach((rows, i) => svg.append('path').datum(rows).attr('fill', 'none').style('stroke', dash.colors[i]).attr('stroke-width', 2.2).attr('d', d3.line().curve(d3.curveStepAfter).x(d => x(d.件数)).y(d => y(d.每天利润))));
-    if (vol) svg.append('line').attr('x1', x(vol)).attr('x2', x(vol)).attr('y1', m.t).attr('y2', H - m.b).style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '4 3');
+    if (vol && vol <= 100) svg.append('line').attr('x1', x(vol)).attr('x2', x(vol)).attr('y1', m.t).attr('y2', H - m.b).style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '4 3');
     const tip = d3.select(el).append('div').attr('class', 'lp-tip').style('display', 'none');
     const dots = ser.map((_, i) => svg.append('circle').attr('r', 4).style('fill', dash.colors[i]).style('display', 'none'));
     svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
