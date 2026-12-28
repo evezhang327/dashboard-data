@@ -134,7 +134,18 @@ body{margin:0;background:#f7f6f2}
 
   <section class="lp-card" id="be-card" data-embeddable>
     <h2 class="lp-h">保本点</h2>
-    <p class="lp-lead" style="font-size:var(--cds-font-size-body)" id="lead" data-read lang="zh-CN">1 个司机：每天 <b data-draw="s1-be" data-source="pnlstage" data-field="保本件数" data-where="司机数=1" class="dash-skeleton">—</b> 单保本，最多送 <b data-draw="s1-to" data-source="pnlstage" data-field="止" data-where="司机数=1" class="dash-skeleton">—</b> 单，最多每天赚 <b data-draw="s1-max" data-source="pnlstage" data-field="最高利润" data-where="司机数=1" class="dash-skeleton">—</b>。再多就要加第二个司机，<b data-draw="t-loss" data-source="pnlloss" data-field="区间" data-row="0" class="dash-skeleton">—</b> 之间会亏（<span data-draw="t-lossnote">—</span>），2 个司机每天 <b data-draw="s2-be" data-source="pnlstage" data-field="保本件数" data-where="司机数=2" class="dash-skeleton">—</b> 单才重新保本。</p>
+    <p class="lp-lead" style="font-size:var(--cds-font-size-body)" id="lead" data-read lang="zh-CN" data-draw="be-lead">—</p>
+  </section>
+
+  <section class="lp-card" id="flex-card" data-embeddable>
+    <h2 class="lp-h">爬坡期派单：保守 vs 灵活</h2>
+    <p class="lp-cap" data-draw="pnlflex-cap">—</p>
+    <div class="lp-tw">
+      <table class="lp-table" data-source="pnlflex" data-row-key="件数">
+        <thead><tr><th data-field="件数">每天单数</th><th data-field="保守司机">保守：司机</th><th data-field="保守利润">保守：每天利润</th><th data-field="灵活司机">灵活：司机</th><th data-field="灵活利润">灵活：每天利润</th><th data-field="差额">灵活多赚</th></tr></thead>
+        <tbody data-draw="pnlflex"></tbody>
+      </table>
+    </div>
   </section>
 
   <section class="lp-card" id="vol-card" data-embeddable>
@@ -275,6 +286,7 @@ body{margin:0;background:#f7f6f2}
             <option value="A">分东西两条线，哪边送不完就在哪边加人</option>
             <option value="B">分东西两条线；哪边还要加人，就改成 4 个路区各派各的</option>
           </select></label>
+        <label class="lp-field"><span>每天几单以内只派 1 个司机跑全区（超过就东西各派 1 人）</span><input class="lp-in" type="number" min="0" max="15" step="1" data-p="solo_max"></label>
         <label class="lp-field"><span>东西两条线怎么分</span>
           <select class="lp-in" data-p="split">
             <option value="A">东 = 1 区 IE；西 = 2、3、4 区</option>
@@ -588,6 +600,19 @@ body{margin:0;background:#f7f6f2}
           最低利润: d3.min(s.rows, d => d.每天利润), 最高利润: d3.max(s.rows, d => d.每天利润)}; });
     }
   });
+  dash.calc('pnlflex', {
+    title: '爬坡期保守派单和灵活派单的盈亏对比',
+    description: '每天 1–35 单，按当前司机付钱方式和提货方式：保守 = 超过设定单数就东西各派 1 人；灵活 = 只要 1 个司机一天送得完就只派 1 人（比如当天货大多在同一侧）。列出两种派法的司机数和每天利润。',
+    inputs: ['caps', 'bands', 'lines', 'capcurve', 'zips', 'warehouses'],
+    fn: (caps, bands, lines, curve, zips, whs) => {
+      if (![caps, bands, lines, curve].every(x => Array.isArray(x) && x.length) || !window.__lpPlanModel) return [];
+      const prm = P(), cm = prm.cost === 'JD' ? 'JD' : 'DSP', lh = prm.lh === '有';
+      const A = window.__lpPlanModel(caps, bands, lines, curve, prm, cm, zips, whs);
+      const B = window.__lpPlanModel(caps, bands, lines, curve, Object.assign({}, prm, {solo_max: 999}), cm, zips, whs);
+      return [5, 8, 10, 12, 15, 18, 20, 22, 25, 30, 35].map(N => { const a = A.pick(N, lh, prm.rule), b = B.pick(N, lh, prm.rule);
+        return {件数: N, 保守司机: a.veh, 保守利润: Math.round(a.profit), 灵活司机: b.veh, 灵活利润: Math.round(b.profit), 差额: Math.round(b.profit - a.profit)}; });
+    }
+  });
   dash.calc('pnlband', {
     title: '输入件数下按重量段的盈亏',
     description: '输入的每天件数按 ISC 重量占比分到四个重量段；司机成本按各段 DSP 按件价比例分摊（DSP 模式含保底补差，京东出车模式为工资加油费），揽收和其他成本按件数平摊。',
@@ -629,11 +654,24 @@ body{margin:0;background:#f7f6f2}
   function stage(k, f, fmt){ return el => { const s = dash.data('pnlstage'); el.classList.toggle('dash-skeleton', s.status === 'loading');
     const r = s.status === 'ok' && Array.isArray(s.data) ? s.data.find(d => d.司机数 === k) : null; el.textContent = r ? fmt(r[f], r) : '—'; }; }
   const nOr = v => typeof v === 'number' ? fmtN(v) : String(v);
-  dash.draw('s1-be', stage(1, '保本件数', nOr)); dash.draw('s1-to', stage(1, '止', nOr)); dash.draw('s1-max', stage(1, '最高利润', fmt$)); dash.draw('s2-be', stage(2, '保本件数', nOr));
-  dash.draw('t-loss', el => { const s = dash.data('pnlloss'); el.classList.toggle('dash-skeleton', s.status === 'loading');
-    el.textContent = s.status === 'ok' && Array.isArray(s.data) ? (s.data[0] ? s.data[0].区间 : '没有亏损区间') : '—'; });
-  dash.draw('t-lossnote', el => { const s = dash.data('pnlloss'); const r = s.status === 'ok' && Array.isArray(s.data) && s.data[0];
-    el.textContent = r ? `每天最多亏 ${fmt$(r.最多亏)}` : (s.status === 'ok' ? '保本以后不会再亏' : '—'); });
+
+  dash.draw('be-lead', el => {
+    const s = dash.data('pnlstage'); el.classList.toggle('dash-skeleton', s.status === 'loading');
+    if (s.status !== 'ok' || !Array.isArray(s.data) || !s.data.length) { el.textContent = '—'; return; }
+    const st = s.data, parts = [];
+    const B = t => { const b = document.createElement('b'); b.textContent = t; return b; };
+    const say = (...xs) => xs.forEach(x => parts.push(typeof x === 'string' ? document.createTextNode(x) : x));
+    st.slice(0, 3).forEach((g, i) => {
+      const be = typeof g.保本件数 === 'number' ? g.保本件数 : null;
+      if (i) say('；');
+      say(`${g.司机数} 个司机（`, B(g.区间), '）：');
+      if (be === null) say('这段每天都亏，最少亏 ', B(fmt$(-g.最高利润)), '、最多亏 ', B(fmt$(-g.最低利润)));
+      else if (be === g.起 && g.最低利润 >= 0) say('整段都赚钱，每天赚 ', B(fmt$(g.最低利润)), '–', B(fmt$(g.最高利润)));
+      else say('每天 ', B(be + ' 单'), ' 开始保本，', g.起 + ' 单时每天亏 ', B(fmt$(-g.最低利润)), '，送到 ' + g.止 + ' 单时每天赚 ', B(fmt$(g.最高利润)));
+    });
+    say('。');
+    el.replaceChildren(...parts);
+  });
   dash.draw('tk-vol', cur('货量', fmtN));
   dash.draw('tk-veh', cur('车辆数', v => fmtN(v) + ' 人'));
   dash.draw('tk-plan', cur('方案', String));
@@ -657,7 +695,7 @@ body{margin:0;background:#f7f6f2}
     cells(el, s.data, d => [[fmtN(d.司机数)], [d.区间, 'l'], [d.派车方案, 'l'], [nOr(d.保本件数), typeof d.保本件数 === 'number' ? '' : 'lp-bad'], [fmt$(d.最低利润), pc(d.最低利润)], [fmt$(d.最高利润), pc(d.最高利润)]], '司机数'); });
   dash.draw('pnl-params', el => {
     const p = P();
-    el.textContent = `${p.cost === 'JD' ? `京东出车，司机时薪 $${p.wage}（每天最少付 ${p.min_h} 小时），报销 ${Math.round(p.fuel_share * 100)}% 油费` : `DSP 司机按件计费，每人每天不足 $${p.guar} 补到 $${p.guar}`} · ${p.lh === '有' ? `揽收车集中到 LAX4（$${p.lh_cost}/天）` : '司机自己去仓提货'} · 东西线：${p.split === 'B' ? '东 1+2 区 / 西 3+4 区' : '东 1 区 / 西 2+3+4 区'} · 加人方式：${({A: '东西两线，哪边不够加哪边', B: '改成 4 个路区', C: '自动选最省'})[p.rule]}${p.other ? ` · 其他成本 $${p.other}/件` : ''}`;
+    el.textContent = `${p.cost === 'JD' ? `京东出车，司机时薪 $${p.wage}（每天最少付 ${p.min_h} 小时），报销 ${Math.round(p.fuel_share * 100)}% 油费` : `DSP 司机按件计费，每人每天不足 $${p.guar} 补到 $${p.guar}`} · 每天 ${p.solo_max} 单以内派 1 个司机跑全区，超过就东西各 1 人 · ${p.lh === '有' ? `揽收车集中到 LAX4（$${p.lh_cost}/天）` : '司机自己去仓提货'} · 东西线：${p.split === 'B' ? '东 1+2 区 / 西 3+4 区' : '东 1 区 / 西 2+3+4 区'} · 加人方式：${({A: '东西两线，哪边不够加哪边', B: '改成 4 个路区', C: '自动选最省'})[p.rule]}${p.other ? ` · 其他成本 $${p.other}/件` : ''}`;
   });
   dash.draw('pnlkey-cap', el => { const p = P(); el.textContent = `按当前假设（${p.cost === 'JD' ? '京东出车时薪' : 'DSP 司机'}、${p.lh === '有' ? '揽收车集中到 LAX4' : '司机自己去仓提货'}、加人方式：${({A: '东西两线', B: '4 个路区', C: '自动选最省'})[p.rule]}）· 每月按 ${p.days} 个派送日`; });
 
@@ -666,6 +704,9 @@ body{margin:0;background:#f7f6f2}
       fn(d).forEach(([t, c]) => { const td = document.createElement('td'); td.textContent = t; if (c) td.className = c; tr.append(td); }); return tr; }));
   }
   const pc = v => v < 0 ? 'lp-bad' : 'lp-good';
+  dash.draw('pnlflex', el => { const s = dash.data('pnlflex'); if (s.status !== 'ok' || !Array.isArray(s.data)) { el.replaceChildren(); return; }
+    cells(el, s.data, d => [[fmtN(d.件数)], [d.保守司机 + ' 人'], [fmt$(d.保守利润), pc(d.保守利润)], [d.灵活司机 + ' 人'], [fmt$(d.灵活利润), pc(d.灵活利润)], [d.差额 ? '+' + fmt$(d.差额) : '—']], '件数'); });
+  dash.draw('pnlflex-cap', el => { const p = P(); el.textContent = `保守 = 每天超过 ${p.solo_max} 单就东西各派 1 个司机（模型默认按这个算）· 灵活 = 当天的货 1 个司机送得完就只派 1 人，比如 15 单里 14 单都在西边 · 1 个司机跑全区最多约 15 单，所以灵活最多能省到 15 单 · 实际每天会落在两者之间`; });
   dash.draw('pnlloss', el => { const s = dash.data('pnlloss'); if (s.status !== 'ok' || !Array.isArray(s.data)) { el.replaceChildren(); return; }
     cells(el, s.data, d => [[d.区间, 'l'], [d.原因, 'l wrap'], [fmt$(d.最多亏), 'lp-bad'], [d.建议, 'l wrap']], '区间'); });
   dash.onData(() => { const s = dash.data('pnlloss'); const none = s.status === 'ok' && Array.isArray(s.data) && s.data.length === 0;
@@ -949,7 +990,7 @@ body{margin:0;background:#f7f6f2}
   const fmt$ = v => (v < 0 ? '−$' : '$') + d3.format(',.0f')(Math.abs(v));
   const n_ = v => (v == null || v === '' ? NaN : +String(v).replace(/[$,%\s]/g, ''));
   const DEF = {lh: '无', lh_cost: 300, guar: 240, other: 0, split: 'A', solo_pick: 3, east_pick: 2, west_pick: 2, rule: 'C', vol: 20, days: 26,
-    cost: 'DSP', wage: 25, min_h: 8, fuel_share: 0.5, mpg: 12, gas: 5.2, max_h: 10, base: 'start', flex: 0.15};
+    cost: 'DSP', wage: 25, min_h: 8, fuel_share: 0.5, mpg: 12, gas: 5.2, max_h: 10, base: 'start', flex: 0.15, solo_max: 7};
   const P = () => { const p = dash.params() || {}; const o = {}; for (const k in DEF) o[k] = (p[k] === undefined || p[k] === null || p[k] === '') ? DEF[k] : p[k]; return o; };
   window.__lpPlanP = () => P();
   const MODE_NAME = {DSP: 'DSP 司机', JD: '京东出车时薪'};
@@ -1012,7 +1053,8 @@ body{margin:0;background:#f7f6f2}
     function plans(N, lh){
       const M = modes(lh), out = [];
       const cS = cap(M.solo, '全区');
-      if (N <= cS) out.push({key: 'solo', name: '1 人跑全区', lines: [{线路: '全区（东西都跑）', 件数: N, 司机数: 1, 每车产能: cS, m: M.solo, l: '全区'}]});
+      const soloMax = isFinite(+prm.solo_max) ? +prm.solo_max : 7;
+      if (N <= cS && N <= soloMax) out.push({key: 'solo', name: '1 人跑全区', lines: [{线路: '全区（东西都跑）', 件数: N, 司机数: 1, 每车产能: cS, m: M.solo, l: '全区'}]});
       const sE = east.reduce((a, z) => a + sh[z], 0), sW = 1 - sE;
       const cE = cap(M.e, eName), cW = cap(M.w, wName);
       const nE0 = N * sE, nW0 = N * sW, flexMax = Math.max(0, prm.flex) * N;
