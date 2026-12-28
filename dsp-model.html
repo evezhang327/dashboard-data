@@ -425,7 +425,7 @@ body{margin:0;background:#f7f6f2}
 
   <section class="lp-card" id="endp-card" data-embeddable>
     <h2 class="lp-h">订单终点地图</h2>
-    <p class="lp-cap">圆点画在邮编中心，越大订单越多，颜色 = 路区 · 圆点里的数字 = 这个邮编 15 天的订单数（5 单以下不写，鼠标放上去看）· 可拖动、滚轮或双指缩放</p>
+    <p class="lp-cap">每块是一个邮编，颜色越深订单越多 · 块里的数字 = 这个邮编 15 天的订单数（全部重量段时 5 单以下不写，鼠标放上去看）· 粗黑线是 4 个路区的边界 · 可拖动、滚轮或双指缩放</p>
     <div class="lp-ctrl">
       <span>重量段</span>
       <div class="lp-seg" role="group" aria-label="重量段" id="ed-band">
@@ -1490,13 +1490,16 @@ body{margin:0;background:#f7f6f2}
     const whs = w.status === 'ok' && Array.isArray(w.data) ? w.data.map(d => ({name: d['仓库'], lat: +d['纬度'], lng: +d['经度']})) : [];
     el.replaceChildren();
     const leg = d3.select(el).append('div').attr('class', 'lp-mleg');
-    Object.keys(ZN).forEach(k => { const n = d3.sum(all.filter(d => d.路区 === k), val); const sp = leg.append('span');
-      sp.append('i').style('background', ZC[k]).style('border-radius', '50%'); sp.append('span').html(`<b style="color:${ZC[k]}">${ZN[k]}</b> ${fmtN(n)} 单（每天 ${Math.round(n / DAYS)}）`); });
+    const BINS = [1, 3, 6, 11], PAL = ['#eeece6', '#9fb6ea', '#5a82dd', '#2a50bf', '#14276b'];
+    const colorN = v => PAL[v <= 0 ? 0 : d3.bisectRight(BINS, v)];
+    ['0', '1–2', '3–5', '6–10', '11+'].forEach((t, i) => { const sp = leg.append('span'); sp.append('i').style('background', PAL[i]).style('border', '1px solid var(--color-border-line)'); sp.append('span').text(t + ' 单'); });
+    leg.append('span').text('（15 天合计）');
+    { const sp = leg.append('span'); sp.append('i').style('background', 'none').style('border', '2px solid var(--color-fg)').style('width', '10px').style('height', '10px'); sp.append('span').text('路区边界'); }
     { const sp = leg.append('span'); sp.append('i').style('background', 'var(--color-fg)').style('border-radius', '50%'); sp.append('span').text('仓库'); }
     if (noC.length) leg.append('span').text(`另有 ${d3.sum(noC, val)} 单在没有邮编边界的邮编（${noC.map(d => d.邮编).join('、')}），不在图上`);
 
-    const W = 1000, H = 600;
-    const proj = d3.geoMercator().fitExtent([[16, 16], [W - 16, H - 16]], {type: 'MultiPoint', coordinates: pts.map(d => [d.lng, d.lat])});
+    const W = 1000, H = 640;
+    const proj = d3.geoMercator().fitExtent([[50, 45], [W - 50, H - 45]], {type: 'MultiPoint', coordinates: pts.map(d => [d.lng, d.lat])});
     pts.forEach(d => { [d.x, d.y] = proj([d.lng, d.lat]); });
     const R = Math.abs(proj([-118, 34.05])[0] - proj([-118.075, 34.05])[0]);
     const del = d3.Delaunay.from(pts, d => d.x, d => d.y), vor = del.voronoi([-W, -H, 2 * W, 2 * H]);
@@ -1505,25 +1508,23 @@ body{margin:0;background:#f7f6f2}
     svg.append('defs').append('clipPath').attr('id', uid).selectAll('circle').data(pts).join('circle').attr('cx', d => d.x).attr('cy', d => d.y).attr('r', R);
     const g = svg.append('g');
     g.append('g').attr('clip-path', `url(#${uid})`).selectAll('path').data(pts).join('path').attr('d', (d, i) => vor.renderCell(i))
-      .style('fill', d => ZT[d.路区]).style('stroke', d => ZT[d.路区]).attr('stroke-width', 0.5);
+      .style('fill', d => colorN(val(d))).style('stroke', 'var(--color-panel)').attr('stroke-width', 0.6).attr('vector-effect', 'non-scaling-stroke');
     // 路区边界
     const {halfedges, triangles} = del, cc = vor.circumcenters, segs = [];
     for (let i = 0; i < halfedges.length; i++) { const o = halfedges[i]; if (o < i) continue;
       const a = pts[triangles[i]], b = pts[triangles[i % 3 === 2 ? i - 2 : i + 1]]; if (a.路区 === b.路区) continue;
       if (Math.hypot(a.x - b.x, a.y - b.y) > 2.2 * R) continue;
       const t1 = Math.floor(i / 3), t2 = Math.floor(o / 3); segs.push(`M${cc[2 * t1]},${cc[2 * t1 + 1]}L${cc[2 * t2]},${cc[2 * t2 + 1]}`); }
-    g.append('path').attr('clip-path', `url(#${uid})`).attr('d', segs.join('')).attr('fill', 'none').style('stroke', 'var(--color-fg)').attr('stroke-width', 2).attr('stroke-linejoin', 'round').attr('vector-effect', 'non-scaling-stroke').style('opacity', 0.75);
-    const mv = d3.max(pts, val) || 1, r = d3.scaleSqrt().domain([0, mv]).range([0, 20]);
-    const data = pts.filter(d => val(d) > 0).sort((a, b) => val(b) - val(a));
-    g.append('g').selectAll('circle').data(data).join('circle').attr('cx', d => d.x).attr('cy', d => d.y).attr('r', d => r(val(d)))
-      .style('fill', d => ZC[d.路区]).style('fill-opacity', 0.8).style('stroke', '#fff').attr('stroke-width', 1).attr('vector-effect', 'non-scaling-stroke');
-    const lab = g.append('g').style('pointer-events', 'none').selectAll('text').data(data.filter(d => val(d) >= 5 && r(val(d)) >= 6.5)).join('text')
-      .attr('x', d => d.x).attr('y', d => d.y).attr('dy', '0.35em').attr('text-anchor', 'middle').style('fill', '#fff').style('font-weight', 600).text(d => val(d));
+    g.append('path').attr('clip-path', `url(#${uid})`).attr('d', segs.join('')).attr('fill', 'none').style('stroke', 'var(--color-fg)').attr('stroke-width', 2.4).attr('stroke-linejoin', 'round').attr('vector-effect', 'non-scaling-stroke');
+    const minLab = band === 'all' ? 5 : 2;
+    const lab = g.append('g').style('pointer-events', 'none').selectAll('text').data(pts.filter(d => val(d) >= minLab)).join('text')
+      .attr('x', d => d.x).attr('y', d => d.y).attr('dy', '0.35em').attr('text-anchor', 'middle').style('font-weight', 600)
+      .style('fill', d => val(d) >= 6 ? '#fff' : '#14276b').style('paint-order', 'stroke').style('stroke', d => val(d) >= 6 ? 'none' : 'rgba(255,255,255,.7)').text(d => val(d));
     const wg = g.append('g').style('pointer-events', 'none').selectAll('g').data(whs).join('g').attr('transform', d => `translate(${proj([d.lng, d.lat])})`);
     const wc = wg.append('circle').style('fill', 'var(--color-fg)').style('stroke', 'var(--color-panel)').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.5);
     const wt = wg.append('text').attr('dy', '0.35em').style('font-weight', 600).style('fill', 'var(--color-fg)').style('paint-order', 'stroke').style('stroke', 'var(--color-panel)').text(d => d.name);
     const sizeText = k => {
-      lab.style('font-size', d => (Math.max(9, Math.min(12, r(val(d)) * 0.95)) / k) + 'px');
+      lab.style('font-size', (11 / k) + 'px').attr('stroke-width', 2 / k);
       wc.attr('r', 5 / k); wt.attr('x', 8 / k).style('font-size', (12 / k) + 'px').attr('stroke-width', 3 / k);
     };
     sizeText(zt.k); g.attr('transform', zt);
